@@ -26,6 +26,7 @@ require SITE_MCP_DIR . 'class-share.php';
 require SITE_MCP_DIR . 'class-media-folders.php';
 require SITE_MCP_DIR . 'class-analytics.php';
 require SITE_MCP_DIR . 'class-takeover.php';
+require SITE_MCP_DIR . 'class-updates.php';
 require_once SITE_MCP_DIR . 'class-preview.php'; // The must-use preview loader may have loaded it already.
 require SITE_MCP_DIR . 'class-server.php';
 require SITE_MCP_DIR . 'class-oauth.php';
@@ -36,6 +37,7 @@ foreach (glob(SITE_MCP_DIR . 'tools/*.php') as $file) {
 
 register_activation_hook(__FILE__, ['Site_MCP_Log', 'install']);
 register_deactivation_hook(__FILE__, ['Site_MCP_Health', 'deactivate']);
+register_deactivation_hook(__FILE__, ['Site_MCP_Updates', 'deactivate']);
 
 // Updates come from the GitHub repository's releases. Skipped when WordPress can't
 // write to this folder (for example a root-owned install), since it couldn't apply them.
@@ -60,6 +62,7 @@ add_action('plugins_loaded', function () {
     Site_MCP_Media_Folders::boot();
     Site_MCP_Analytics::boot();
     Site_MCP_Takeover::boot();
+    Site_MCP_Updates::boot();
     Site_MCP_Server::boot();
     Site_MCP_OAuth::boot();
     Site_MCP_Admin::boot();

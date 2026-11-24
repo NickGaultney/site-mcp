@@ -239,7 +239,7 @@ class Site_MCP_Admin
             <div class="smcp-card__head smcp-card__head--row">
                 <div>
                     <h2>Backups</h2>
-                    <p>The database, themes and plugins (not uploads), saved on this server. One is made automatically before every theme switch; the newest <?php echo (int) Site_MCP_Backup::KEEP; ?> are kept.</p>
+                    <p>The database, themes and plugins (not uploads), saved on this server. One is made automatically before every theme switch and every nightly update run. The newest <?php echo (int) Site_MCP_Backup::KEEP; ?> are kept, plus the newest <?php echo (int) Site_MCP_Backup::KEEP_NIGHTLY; ?> nightly ones.</p>
                 </div>
                 <form method="post" action="<?php echo $form; ?>">
                     <?php wp_nonce_field('site_mcp_backup'); ?>
