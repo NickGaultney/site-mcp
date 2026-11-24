@@ -111,6 +111,52 @@ function http($method, $path, array $options = [])
     ];
 }
 
+/**
+ * Like http(), but signed in to wp-admin as the current user, for admin pages
+ * and admin-post.php forms. "nonce" => action adds a matching _wpnonce to the
+ * body (or the query string for GET), as wp_nonce_field() would.
+ */
+function admin_http($method, $path, array $options = [])
+{
+    static $sessions = [];
+    $user = wp_get_current_user();
+    $key = $user->ID . ':' . $user->user_login;
+    if (!isset($sessions[$key])) {
+        $expire = time() + DAY_IN_SECONDS;
+        $token = WP_Session_Tokens::get_instance($user->ID)->create($expire);
+        $sessions[$key] = [
+            AUTH_COOKIE      => wp_generate_auth_cookie($user->ID, $expire, 'auth', $token),
+            LOGGED_IN_COOKIE => wp_generate_auth_cookie($user->ID, $expire, 'logged_in', $token),
+        ];
+    }
+    // Nonces are tied to the session, so make them with this request's cookie.
+    $_COOKIE[LOGGED_IN_COOKIE] = $sessions[$key][LOGGED_IN_COOKIE];
+    if (isset($options['nonce'])) {
+        $nonce = wp_create_nonce($options['nonce']);
+        if (strtoupper($method) === 'GET') {
+            $path = add_query_arg('_wpnonce', $nonce, $path);
+        } else {
+            $options['body'] = (array) ($options['body'] ?? []) + ['_wpnonce' => $nonce];
+        }
+        unset($options['nonce']);
+    }
+    $options['cookies'] = $sessions[$key];
+    return http($method, $path, $options);
+}
+
+/**
+ * Loads a PHP file in this process and, as a must-use plugin, in every request
+ * the site serves from now on (for example to register test checks that the
+ * Site Check page must show too). It is loaded before plugins in requests but
+ * after them here, so hook into plugins_loaded if that matters (did_action()).
+ */
+function load_everywhere($file)
+{
+    $file = realpath($file);
+    file_put_contents(WPMU_PLUGIN_DIR . '/test-' . md5($file) . '.php', '<?php require ' . var_export($file, true) . ";\n");
+    require $file;
+}
+
 /** Email the site has "sent" since this test file started, oldest first: [{to: [], subject, message, headers, attachments}]. */
 function sent_mail()
 {

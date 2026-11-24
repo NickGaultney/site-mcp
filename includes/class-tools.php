@@ -22,6 +22,7 @@ class Site_MCP_Tools
         'theme'     => 'Theme code: PHP, CSS, JS, theme.json, patterns and template files, with version history and undo (administrators only)',
         'plugins'   => 'Plugins: list, install from WordPress.org, and turn on and off, with the site checked after each change (administrators only)',
         'features'  => 'Site Features: custom functionality such as post types, a CRM or email automations, built as its own plugin so it survives a theme change, with version history and undo (administrators only)',
+        'audits'    => 'Site Check: the security, SEO and AI & LLMs audits with their scores, findings and one-click fixes, SEO titles and descriptions, llms.txt, and the nightly updates',
     ];
 
     private static $tools = [];

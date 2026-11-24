@@ -1,0 +1,39 @@
+/* Site Check page (Site_MCP_Site_Check::render). WordPress admin colours, like the Analytics page. */
+.smcpc { --c-accent: #2271b1; --c-ink: #1d2327; --c-muted: #646970; --c-line: #dcdcde; --c-good: #00a32a; --c-fair: #996800; --c-bad: #d63638; max-width: 1100px; }
+.smcpc-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin: 8px 0 16px; }
+.smcpc-head h1 { padding: 0; }
+.smcpc-tabs { display: flex; flex-wrap: wrap; gap: 4px; }
+.smcpc-tabs a { padding: 6px 12px; border: 1px solid var(--c-line); border-radius: 4px; background: #fff; color: var(--c-ink); text-decoration: none; }
+.smcpc-tabs a[aria-current] { background: var(--c-accent); border-color: var(--c-accent); color: #fff; }
+
+.smcpc-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+.smcpc-bar p { margin: 0; color: var(--c-muted); }
+.smcpc-score { font-size: 22px; color: var(--c-ink); font-variant-numeric: tabular-nums; }
+.smcpc-inline { display: inline; margin: 0; }
+
+.smcpc-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.smcpc-tile { display: flex; flex-direction: column; gap: 2px; padding: 14px 16px; background: #fff; border: 1px solid var(--c-line); border-radius: 6px; color: var(--c-ink); text-decoration: none; }
+.smcpc-tile:hover, .smcpc-tile:focus { border-color: var(--c-accent); color: var(--c-ink); }
+.smcpc-tile__label, .smcpc-tile__note { color: var(--c-muted); font-size: 13px; }
+.smcpc-tile__value { font-size: 30px; line-height: 1.25; font-weight: 600; font-variant-numeric: tabular-nums; }
+.is-good { color: var(--c-good); }
+.is-fair { color: var(--c-fair); }
+.is-bad { color: var(--c-bad); }
+
+.smcpc-card { padding: 16px 18px; margin-bottom: 12px; background: #fff; border: 1px solid var(--c-line); border-radius: 6px; }
+.smcpc-card h2 { margin: 0 0 10px; font-size: 14px; color: var(--c-ink); }
+.smcpc-card > p { max-width: 75ch; }
+.smcpc-finding__head { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; }
+.smcpc-finding__head h2 { margin: 0; font-size: 15px; }
+.smcpc-sev { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.smcpc-sev--critical { background: #fcf0f1; color: #8a2424; }
+.smcpc-sev--warning { background: #fcf9e8; color: #6e4a00; }
+.smcpc-sev--info { background: #f0f6fc; color: #0a4b78; }
+.smcpc-items { margin: 8px 0 0 18px; list-style: disc; }
+.smcpc-top { margin: 0; }
+.smcpc-top li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid #f0f0f1; }
+.smcpc-top li:first-child { border-top: 0; }
+.smcpc-actions { margin-top: 12px; }
+.smcpc-ask summary, .smcpc-passed summary { cursor: pointer; color: var(--c-accent); }
+.smcpc-ask textarea { display: block; width: 100%; max-width: 75ch; margin-bottom: 6px; font-size: 13px; }
+.smcpc-muted, .smcpc-empty { color: var(--c-muted); }
