@@ -26,6 +26,7 @@ require SITE_MCP_DIR . 'class-share.php';
 require SITE_MCP_DIR . 'class-media-folders.php';
 require SITE_MCP_DIR . 'class-analytics.php';
 require SITE_MCP_DIR . 'class-takeover.php';
+require SITE_MCP_DIR . 'class-llms.php';
 require_once SITE_MCP_DIR . 'class-preview.php'; // The must-use preview loader may have loaded it already.
 require SITE_MCP_DIR . 'class-server.php';
 require SITE_MCP_DIR . 'class-oauth.php';
@@ -60,6 +61,7 @@ add_action('plugins_loaded', function () {
     Site_MCP_Media_Folders::boot();
     Site_MCP_Analytics::boot();
     Site_MCP_Takeover::boot();
+    Site_MCP_Llms::boot();
     Site_MCP_Server::boot();
     Site_MCP_OAuth::boot();
     Site_MCP_Admin::boot();

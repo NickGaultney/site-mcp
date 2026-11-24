@@ -31,6 +31,7 @@ class Site_MCP_Admin
         add_action('admin_post_site_mcp_fluent_cart', [__CLASS__, 'fluent_cart']);
         add_action('admin_post_site_mcp_share', [__CLASS__, 'share']);
         add_action('admin_post_site_mcp_builtins', [__CLASS__, 'builtins']);
+        add_action('admin_post_site_mcp_llms', [__CLASS__, 'llms']);
         add_action('admin_notices', [__CLASS__, 'quiet_notices'], 1);
     }
 
@@ -358,6 +359,72 @@ class Site_MCP_Admin
                     </label>
                 <?php endforeach; ?>
             </div>
+        </form>
+        <?php
+    }
+
+    /** The llms.txt card: the intro, and the pages listed (automatically, or ticked by hand). */
+    public static function llms()
+    {
+        self::guard('site_mcp_llms');
+        $changes = [
+            'intro' => wp_unslash($_POST['intro'] ?? ''),
+            'pages' => empty($_POST['auto']) ? array_map('intval', (array) ($_POST['pages'] ?? [])) : 'auto',
+        ];
+        try {
+            Site_MCP_Llms::save($changes);
+            Site_MCP_Log::add('llms_txt_update', $changes + ['from' => 'Settings → Site MCP'], 'ok', 'Updated /llms.txt.');
+            self::notice('ok', 'Saved. /llms.txt shows the change now.');
+        } catch (Site_MCP_Error $e) {
+            self::notice('error', $e->getMessage());
+        }
+        wp_safe_redirect(admin_url('options-general.php?page=' . self::PAGE . '#smcp-llms'));
+        exit;
+    }
+
+    private static function llms_card($form)
+    {
+        if (!current_user_can('manage_options')) {
+            return;
+        }
+        $settings = Site_MCP_Llms::settings();
+        $auto = !is_array($settings['pages']);
+        $listed = array_map(fn ($page) => $page->ID, Site_MCP_Llms::pages());
+        $pages = array_filter(get_pages(['sort_column' => 'menu_order,post_title', 'number' => 300]), fn ($page) => $page->post_password === '');
+        $url = Site_MCP_Llms::url();
+        ?>
+        <form method="post" action="<?php echo $form; ?>" class="smcp-card smcp-llms" id="smcp-llms">
+            <?php wp_nonce_field('site_mcp_llms'); ?>
+            <input type="hidden" name="action" value="site_mcp_llms">
+            <div class="smcp-card__head smcp-card__head--row">
+                <div>
+                    <h2>Guide for AI assistants</h2>
+                    <p>ChatGPT, Claude, Perplexity and other assistants read <a href="<?php echo esc_url($url); ?>" target="_blank" rel="noopener"><?php echo esc_html($url); ?></a> to learn what this site is about. It's built from the site's name and tagline, its pages, shop categories and store address, and keeps itself up to date.</p>
+                </div>
+                <button class="smcp-btn smcp-btn--primary">Save</button>
+            </div>
+            <div class="smcp-field">
+                <label for="smcp-llms-intro">Introduction</label>
+                <p>What should an assistant know about the business? Start with a sentence or two that sums it up, then a blank line and any detail: what you sell, where, delivery, who it's for. Leave empty to use the tagline.</p>
+                <textarea id="smcp-llms-intro" name="intro" rows="4" placeholder="<?php echo esc_attr(get_bloginfo('description')); ?>"><?php echo esc_textarea($settings['intro']); ?></textarea>
+            </div>
+            <div class="smcp-toggles">
+                <label class="smcp-toggle">
+                    <input type="checkbox" name="auto" value="1" <?php checked($auto); ?>>
+                    <span class="smcp-switch" aria-hidden="true"></span>
+                    <span class="smcp-toggle__text">
+                        <strong>Choose the pages automatically</strong>
+                        <span>Lists the top-level pages, leaving out cart, checkout and account pages, and adds new ones as they're published. Turn off to tick the pages yourself. The shop and its categories are always listed.</span>
+                    </span>
+                </label>
+            </div>
+            <?php if ($pages) : ?>
+                <ul class="smcp-llms__pages">
+                    <?php foreach ($pages as $page) : ?>
+                        <li><label><input type="checkbox" name="pages[]" value="<?php echo (int) $page->ID; ?>" <?php checked(in_array($page->ID, $listed, true)); ?>> <?php echo esc_html(($page->post_parent ? get_the_title($page->post_parent) . ' › ' : '') . ($page->post_title !== '' ? $page->post_title : '(no title)')); ?></label></li>
+                    <?php endforeach; ?>
+                </ul>
+            <?php endif; ?>
         </form>
         <?php
     }
@@ -937,6 +1004,7 @@ class Site_MCP_Admin
             <?php self::health_card($form); ?>
             <?php self::builtins_card($form); ?>
             <?php self::share_card($form); ?>
+            <?php self::llms_card($form); ?>
 
             <div class="smcp-grid">
                 <?php self::features_card($form); ?>

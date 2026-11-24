@@ -62,6 +62,7 @@ It builds a throwaway WordPress site, installs Site MCP from the working copy (a
   - `class-log.php`: the activity log.
   - `class-media-folders.php`: built-in Media Library folders (FileBird's tables), with `assets/media-folders.*`.
   - `class-analytics.php`: built-in cookie-free analytics, the Analytics dashboard and the `analytics_report` tool, with `assets/analytics.*`.
+  - `class-llms.php`: `/llms.txt`, the guide for AI assistants, built from the site and the owner's intro and page choice (the `llms_txt_update` tool is in `tools/llms.php`).
   - `class-takeover.php`: switches FileBird and Site Kit off once, when the built-in features can safely replace them.
   - `class-share.php`: sharing improvements with the inbox (registration, scrubbing names, domains and secrets, sending).
   - `guides/`: standard guides adopted from shared improvements, served by the `guide` tool (format in its README).
