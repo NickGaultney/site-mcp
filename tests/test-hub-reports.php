@@ -60,7 +60,7 @@ test('an approved site reports when a run starts and when it ends', function () 
     assert_same($id, $run['id']);
     assert_same(['done', false, true, 'schedule'], [$run['status'], $run['in_progress'], $run['dry_run'], $run['trigger']]);
     assert_contains('Dry run finished', $run['message']);
-    assert_same([['kind' => 'plugin', 'item' => 'fixture-ok/fixture-ok.php', 'name' => 'Fixture Ok', 'from' => '1.0', 'to' => '2.0', 'status' => 'would_update', 'message' => 'Would update Fixture Ok from 1.0 to 2.0.']], $run['items']);
+    assert_same([['kind' => 'plugin', 'item' => 'fixture-ok/fixture-ok.php', 'name' => 'Fixture Ok', 'from' => '1.0', 'to' => '2.0', 'status' => 'would_update', 'message' => 'Would update Fixture Ok from 1.0 to 2.0. The layout check passes.']], $run['items']);
     assert_true(strtotime($run['finished']) >= strtotime($run['started']), 'With start and finish times: ' . wp_json_encode($run));
     assert_same(SITE_MCP_VERSION, $site['versions']['site_mcp']);
     assert_same(get_bloginfo('version'), $site['versions']['wordpress']);
