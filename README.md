@@ -70,6 +70,7 @@ It builds a throwaway WordPress site, installs Site MCP from the working copy (a
   - `class-takeover.php`: switches FileBird and Site Kit off once, when the built-in features can safely replace them.
   - `class-audit.php`: the audit engine behind Site Check: sections of registered checks, scores, stored findings and one-click fixes.
   - `class-site-check.php`: the Site Check page in wp-admin (Overview plus a tab per section), with `assets/site-check.*`.
+  - `class-hardening.php`: the settings behind the one-click security fixes, enforced with hooks on every request (`audits/security-fixes.php` has their checks and fixes).
   - `audits/*.php`: each section's checks, fixes and tab, registered on `site_mcp_register_audits` and `site_mcp_site_check_tabs`.
   - `class-updates.php`: the nightly update run, a resumable queue (backup, the list of updates, the layout check's baseline, each item, the report), reported by `updates_status`. For now it's a dry run that changes nothing.
   - `class-fingerprint.php`: the layout check: a structural fingerprint of each key page, and the comparison that names the page and the part of it that changed.

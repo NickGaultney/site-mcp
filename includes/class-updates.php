@@ -43,6 +43,9 @@ class Site_MCP_Updates
     {
         add_action(self::NIGHTLY, [__CLASS__, 'nightly']);
         add_action(self::WORK, [__CLASS__, 'work']);
+        // The hub's wake-ups carry a running run on, and come every minute while it's going.
+        add_action('site_mcp_tick', [__CLASS__, 'work']);
+        add_filter('site_mcp_tick_running', fn ($running) => $running || (self::run()['status'] ?? '') === 'running');
         add_action('rest_api_init', [__CLASS__, 'routes']);
         self::schedule();
     }

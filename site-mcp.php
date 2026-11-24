@@ -31,6 +31,7 @@ require SITE_MCP_DIR . 'class-seo.php';
 require SITE_MCP_DIR . 'class-robots.php';
 require SITE_MCP_DIR . 'class-audit.php';
 require SITE_MCP_DIR . 'class-site-check.php';
+require SITE_MCP_DIR . 'class-hardening.php';
 require SITE_MCP_DIR . 'class-llms.php';
 require SITE_MCP_DIR . 'class-fingerprint.php';
 require SITE_MCP_DIR . 'class-updates.php';
@@ -78,6 +79,7 @@ add_action('plugins_loaded', function () {
     Site_MCP_Seo::boot();
     Site_MCP_Robots::boot();
     Site_MCP_Site_Check::boot();
+    Site_MCP_Hardening::boot();
     Site_MCP_Llms::boot();
     Site_MCP_Updates::boot();
     Site_MCP_Server::boot();

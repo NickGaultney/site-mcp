@@ -11,8 +11,10 @@ test('audit_run finds the account named admin and the open file editors, and sco
     assert_same('security', $report['section']);
     assert_contains('admin_username', security_ids($report));
     assert_contains('file_editing', security_ids($report));
-    assert_same(2, count($report['findings']), 'Debug mode and the number of administrators are fine on a fresh site');
-    assert_same(50, $report['score'], 'Two of four equally weighted checks pass');
+    $first_four = ['debug_mode', 'errors_displayed', 'admin_username', 'file_editing', 'too_many_admins'];
+    assert_same(2, count(array_intersect(security_ids($report), $first_four)), 'Debug mode and the number of administrators are fine on a fresh site');
+    // The fixable checks (security-fixes.php: usernames, XML-RPC, headers) also fail on a fresh site.
+    assert_same(29, $report['score'], 'Two of seven equally weighted checks pass');
 });
 
 test('the Site Check page shows the security score on Overview, and the findings on the Security tab', function () {

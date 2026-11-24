@@ -44,30 +44,6 @@ function code_snapshot()
     return ['wordpress' => get_bloginfo('version'), 'files' => md5(serialize($files)), 'count' => count($files), 'active' => get_option('active_plugins')];
 }
 
-/**
- * Stops the run's requests to itself from reaching the site, as if they were
- * lost, so the test works the queue by hand. Returns the list of requests
- * stopped. release_continues() lets them through again.
- */
-function hold_continues()
-{
-    $sent = new ArrayObject();
-    $GLOBALS['held_continues'] = function ($pre, $args, $url) use ($sent) {
-        if (str_contains($url, 'site-mcp/v1/updates/continue')) {
-            $sent[] = $url;
-            return ['headers' => [], 'body' => '', 'response' => ['code' => 202, 'message' => 'Accepted'], 'cookies' => [], 'filename' => null];
-        }
-        return $pre;
-    };
-    add_filter('pre_http_request', $GLOBALS['held_continues'], 5, 3);
-    return $sent;
-}
-
-function release_continues()
-{
-    remove_filter('pre_http_request', $GLOBALS['held_continues'], 5);
-}
-
 /** Activity log rows written by the update run, oldest first. */
 function run_log()
 {
