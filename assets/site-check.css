@@ -37,3 +37,12 @@
 .smcpc-ask summary, .smcpc-passed summary { cursor: pointer; color: var(--c-accent); }
 .smcpc-ask textarea { display: block; width: 100%; max-width: 75ch; margin-bottom: 6px; font-size: 13px; }
 .smcpc-muted, .smcpc-empty { color: var(--c-muted); }
+
+/* AI & LLMs tab (Site_MCP_Ai_Check) */
+.smcpc-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px 24px; }
+.smcpc-counts { margin: 0; }
+.smcpc-counts li { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; border-top: 1px solid #f0f0f1; }
+.smcpc-counts li:first-child { border-top: 0; }
+.smcpc-counts strong { font-variant-numeric: tabular-nums; }
+.smcpc-form .smcpc-field { display: grid; gap: 4px; max-width: 32em; }
+.smcpc-form .smcpc-field label { font-weight: 600; }

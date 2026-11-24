@@ -76,7 +76,8 @@ class Site_MCP_Site_Check
         check_admin_referer($action);
     }
 
-    private static function notice($type, $text)
+    /** A message shown once at the top of the page, after a form on it is handled. */
+    public static function notice($type, $text)
     {
         set_transient('site_mcp_check_notice_' . get_current_user_id(), [$type, $text], MINUTE_IN_SECONDS);
     }

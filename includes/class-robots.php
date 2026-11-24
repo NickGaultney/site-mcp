@@ -96,16 +96,23 @@ class Site_MCP_Robots
      */
     public static function problem()
     {
+        return array_values(self::problems())[0] ?? null;
+    }
+
+    /** Each reason problem() can give, keyed by a stable ID (file, subfolder, plain_permalinks). Empty when there is none. */
+    public static function problems()
+    {
+        $problems = [];
         if ($file = self::file()) {
-            return 'A robots.txt file on the server (' . $file . ') is served instead of the one WordPress makes, so these rules don\'t reach crawlers. Delete or rename that file to use them.';
+            $problems['file'] = 'A robots.txt file on the server (' . $file . ') is served instead of the one WordPress makes, so these rules don\'t reach crawlers. Delete or rename that file to use them.';
         }
         if (trim((string) wp_parse_url(home_url(), PHP_URL_PATH), '/') !== '') {
-            return 'This site is in a folder (' . home_url('/') . '), and crawlers only read robots.txt at the top of the domain, so these rules don\'t reach them.';
+            $problems['subfolder'] = 'This site is in a folder (' . home_url('/') . '), and crawlers only read robots.txt at the top of the domain, so these rules don\'t reach them.';
         }
         if (get_option('permalink_structure') === '') {
-            return 'WordPress can\'t serve robots.txt while the site uses plain permalinks, so crawlers get no rules at all. Choose another structure under Settings → Permalinks.';
+            $problems['plain_permalinks'] = 'WordPress can\'t serve robots.txt while the site uses plain permalinks, so crawlers get no rules at all. Choose another structure under Settings → Permalinks.';
         }
-        return null;
+        return $problems;
     }
 
     /** The robots_txt filter: appends the AI crawler rules to whatever robots.txt WordPress and other plugins made. */

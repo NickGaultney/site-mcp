@@ -23,7 +23,7 @@ class Site_MCP_Llms
     /** Options the file is built from. */
     const SOURCES = [
         'blogname', 'blogdescription', 'home', 'permalink_structure', 'show_on_front', 'page_on_front', 'page_for_posts', 'wp_page_for_privacy_policy',
-        'fluent_cart_store_settings', 'woocommerce_shop_page_id', 'woocommerce_cart_page_id', 'woocommerce_checkout_page_id', 'woocommerce_myaccount_page_id',
+        'site_mcp_seo_business', 'fluent_cart_store_settings', 'woocommerce_shop_page_id', 'woocommerce_cart_page_id', 'woocommerce_checkout_page_id', 'woocommerce_myaccount_page_id',
         'woocommerce_store_address', 'woocommerce_store_address_2', 'woocommerce_store_city', 'woocommerce_store_postcode', 'woocommerce_default_country', 'default_product_cat',
     ];
 
