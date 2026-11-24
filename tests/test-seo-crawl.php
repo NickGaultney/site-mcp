@@ -202,12 +202,15 @@ test('the hub\'s wake-ups carry the crawl on', function () {
     $page = crawl_page('Newly linked', '<p><a href="/a-page-that-never-was/">gone</a></p>');
     tool('audit_run', ['section' => 'seo']); // Starts a crawl, which will find the new page.
 
-    for ($wake = 0; $wake < 3; $wake++) { // 20 addresses at each wake-up.
-        delete_option('site_mcp_tick'); // As if the last one was ten minutes ago.
+    // The update run just finished, so the nightly audits go first, a section at each wake-up; then the crawl, 20 addresses at a time.
+    $crawling = 0;
+    for ($wake = 0; $wake < 10 && $crawling < 3; $wake++) {
+        delete_option('site_mcp_tick'); // As if the last one was a while ago.
         $reply = hub_admin('POST', "/v1/admin/fleet/$id/wake")['reply'];
         assert_same(true, $reply['ran']);
-        assert_same(false, $reply['running'], 'A crawl isn\'t a run: the hub keeps its usual pace');
+        $crawling += $reply['running'] ? 0 : 1;
     }
+    assert_same(3, $crawling, 'The nightly audits finished, and the crawl isn\'t a run of its own: the hub keeps its usual pace');
 
     $finding = crawl_must_find(tool('audit_run', ['section' => 'seo']), 'broken_links');
     assert_contains($page, array_column($finding['items'], 'post_id'), 'Found by the crawl the wake-up carried: ' . wp_json_encode($finding['items']));

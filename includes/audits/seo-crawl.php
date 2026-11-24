@@ -13,7 +13,8 @@ defined('ABSPATH') || exit;
  * addresses each time WP-Cron or the hub wakes the site, keeps its place in
  * an option, and stops at a fixed number of addresses. The checks only read
  * the last finished crawl, so running them stays quick. It never works while
- * the nightly update run is going, so it doesn't load the site mid-update.
+ * the nightly update run or audits are going, so it doesn't load the site
+ * mid-update.
  */
 class Site_MCP_Seo_Crawl
 {
@@ -92,8 +93,9 @@ class Site_MCP_Seo_Crawl
     /** One wake-up's share of the crawl: starts one when it's due, then fetches addresses until this turn's limits. */
     public static function work()
     {
-        if ((Site_MCP_Updates::run()['status'] ?? '') === 'running') {
-            return; // The update run has the site to itself.
+        /** The update run, or the nightly audits, in progress: they have the site to themselves. */
+        if (apply_filters('site_mcp_tick_running', false)) {
+            return;
         }
         $state = self::state();
         if (!$state['current'] && time() - (int) ($state['last']['started'] ?? 0) < self::EVERY) {
