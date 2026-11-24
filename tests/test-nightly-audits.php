@@ -144,3 +144,14 @@ test("a check that couldn't run isn't taken as fixed", function () {
     assert_same(['test_exposed_backup'], audit_section(hub_site()['report'], 'security')['unknown']);
     assert_same(['security_critical test_backup_downloadable'], hub_problems(), 'still open');
 });
+
+test('a site blocked from search engines reaches the hub as such', function () {
+    update_option('site_mcp_tests_unreachable', false);
+    update_option('blog_public', '0');
+    Site_MCP_Audit::after_update_run();
+    nightly_audits();
+    update_option('blog_public', '1');
+    $problems = hub_problems();
+    assert_contains('seo_blocked search_engines_blocked', $problems);
+    assert_contains('sitemap_missing sitemap_missing', $problems, 'WordPress turns its sitemap off too');
+});
