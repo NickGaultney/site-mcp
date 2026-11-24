@@ -32,6 +32,7 @@ class Site_MCP_Admin
         add_action('admin_post_site_mcp_share', [__CLASS__, 'share']);
         add_action('admin_post_site_mcp_hub', [__CLASS__, 'hub']);
         add_action('admin_post_site_mcp_builtins', [__CLASS__, 'builtins']);
+        add_action('admin_post_site_mcp_ai_crawlers', [__CLASS__, 'ai_crawlers']);
         add_action('admin_notices', [__CLASS__, 'quiet_notices'], 1);
     }
 
@@ -333,6 +334,47 @@ class Site_MCP_Admin
         self::notice('ok', 'Built-in features saved.');
         wp_safe_redirect(admin_url('options-general.php?page=' . self::PAGE . '#smcp-builtins'));
         exit;
+    }
+
+    public static function ai_crawlers()
+    {
+        self::guard('site_mcp_ai_crawlers');
+        Site_MCP_Robots::set_blocking(!empty($_POST['block_training']));
+        self::notice('ok', Site_MCP_Robots::blocking() ? 'AI training bots are now blocked in robots.txt.' : 'AI training bots are now allowed in robots.txt.');
+        wp_safe_redirect(admin_url('options-general.php?page=' . self::PAGE . '#smcp-ai-crawlers'));
+        exit;
+    }
+
+    private static function ai_crawlers_card($form)
+    {
+        if (!current_user_can('manage_options')) {
+            return;
+        }
+        $problem = Site_MCP_Robots::problem();
+        ?>
+        <form method="post" action="<?php echo $form; ?>" class="smcp-card" id="smcp-ai-crawlers">
+            <?php wp_nonce_field('site_mcp_ai_crawlers'); ?>
+            <input type="hidden" name="action" value="site_mcp_ai_crawlers">
+            <div class="smcp-card__head smcp-card__head--row">
+                <div>
+                    <h2>AI crawlers</h2>
+                    <p>AI search and assistant bots, such as ChatGPT search, Claude and Perplexity, are always allowed in robots.txt, so they can find this site, quote it and send visitors. Bots that collect pages to train AI models are allowed too, unless you block them here.</p>
+                </div>
+                <button class="smcp-btn smcp-btn--primary">Save</button>
+            </div>
+            <div class="smcp-toggles">
+                <label class="smcp-toggle">
+                    <input type="checkbox" name="block_training" value="1" <?php checked(Site_MCP_Robots::blocking()); ?>>
+                    <span class="smcp-switch" aria-hidden="true"></span>
+                    <span class="smcp-toggle__text">
+                        <strong>Block AI training bots</strong>
+                        <span>Asks GPTBot, ClaudeBot, Google-Extended, Common Crawl and others not to use this site's pages to train AI models. Search engines and AI search keep working.</span>
+                        <?php if ($problem) : ?><span class="smcp-toggle__warn"><?php echo esc_html($problem); ?></span><?php endif; ?>
+                    </span>
+                </label>
+            </div>
+        </form>
+        <?php
     }
 
     private static function builtins_card($form)
@@ -986,6 +1028,7 @@ class Site_MCP_Admin
             <?php self::builtins_card($form); ?>
             <?php self::hub_card($form); ?>
             <?php self::share_card($form); ?>
+            <?php self::ai_crawlers_card($form); ?>
 
             <div class="smcp-grid">
                 <?php self::features_card($form); ?>
