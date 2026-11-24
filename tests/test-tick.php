@@ -86,3 +86,27 @@ test('a site registered before wake keys gets one at its next hourly check', fun
     run_cron('site_mcp_health_check');
     assert_same(true, hub_wake()['ran']);
 });
+
+test('a tick carries a stalled update run on, and tells the hub while one is in progress', function () {
+    delete_option('site_mcp_tests_tick_running');
+    $continues = hold_continues();
+    add_filter('site_mcp_updates_chunk_seconds', '__return_zero');
+    do_action('site_mcp_updates_nightly', time()); // Backs up, then its request to carry on is lost.
+    remove_filter('site_mcp_updates_chunk_seconds', '__return_zero');
+    release_continues();
+    assert_same(1, count($continues));
+    assert_same('running', Site_MCP_Updates::run()['status']);
+
+    // While another request is working on the run, a tick leaves it alone but says it's going.
+    add_option(Site_MCP_Updates::LOCK, time(), '', false);
+    delete_option('site_mcp_tick');
+    $reply = hub_wake();
+    assert_same(true, $reply['running']);
+    assert_same(['done', 'pending', 'pending', 'pending'], array_column(Site_MCP_Updates::run()['steps'], 'status'));
+
+    delete_option(Site_MCP_Updates::LOCK);
+    delete_option('site_mcp_tick');
+    $reply = hub_wake();
+    assert_same('done', Site_MCP_Updates::run()['status'], 'the tick carried the run on to the end');
+    assert_same(false, $reply['running']);
+});

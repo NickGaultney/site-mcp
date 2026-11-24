@@ -32,6 +32,7 @@ require SITE_MCP_DIR . 'class-robots.php';
 require SITE_MCP_DIR . 'class-audit.php';
 require SITE_MCP_DIR . 'class-site-check.php';
 require SITE_MCP_DIR . 'class-llms.php';
+require SITE_MCP_DIR . 'class-updates.php';
 require_once SITE_MCP_DIR . 'class-preview.php'; // The must-use preview loader may have loaded it already.
 require SITE_MCP_DIR . 'class-server.php';
 require SITE_MCP_DIR . 'class-oauth.php';
@@ -47,6 +48,7 @@ register_activation_hook(__FILE__, ['Site_MCP_Log', 'install']);
 register_activation_hook(__FILE__, ['Site_MCP_Hub', 'activate']);
 register_deactivation_hook(__FILE__, ['Site_MCP_Health', 'deactivate']);
 register_deactivation_hook(__FILE__, ['Site_MCP_Hub', 'deactivate']);
+register_deactivation_hook(__FILE__, ['Site_MCP_Updates', 'deactivate']);
 
 // Updates come from the GitHub repository's releases. Skipped when WordPress can't
 // write to this folder (for example a root-owned install), since it couldn't apply them.
@@ -76,6 +78,7 @@ add_action('plugins_loaded', function () {
     Site_MCP_Robots::boot();
     Site_MCP_Site_Check::boot();
     Site_MCP_Llms::boot();
+    Site_MCP_Updates::boot();
     Site_MCP_Server::boot();
     Site_MCP_OAuth::boot();
     Site_MCP_Admin::boot();

@@ -5,7 +5,7 @@ add_action('site_mcp_register_tools', function () {
     Site_MCP_Tools::add('site_backup', [
         'group'       => 'site',
         'cap'         => 'manage_options',
-        'description' => 'Back up the site on its own server: the whole database, plus the themes, plugins and must-use plugins folders (not uploads). theme_activate does this automatically. Takes from seconds to a few minutes. The newest ' . Site_MCP_Backup::KEEP . ' backups are kept; administrators can download them from Settings → Site MCP.',
+        'description' => 'Back up the site on its own server: the whole database, plus the themes, plugins and must-use plugins folders (not uploads). theme_activate does this automatically. Takes from seconds to a few minutes. The newest ' . Site_MCP_Backup::KEEP . ' backups are kept, plus the newest ' . Site_MCP_Backup::KEEP_NIGHTLY . ' made by the nightly update run; administrators can download them from Settings → Site MCP.',
         'properties'  => ['note' => ['type' => 'string', 'description' => 'Why, e.g. "Before removing Elementor".']],
         'run'         => function ($args) {
             $m = Site_MCP_Backup::create(trim((string) ($args['note'] ?? '')) ?: 'Made on request');
@@ -20,7 +20,7 @@ add_action('site_mcp_register_tools', function () {
         'description' => 'List the backups kept on the server, newest first. Restoring one is done by a person (each backup folder has RESTORE.txt), because it replaces everything saved since.',
         'run'         => function () {
             return ['folder' => Site_MCP_Backup::dir(), 'backups' => array_map(function ($m) {
-                return ['id' => $m['id'], 'when' => wp_date('Y-m-d H:i', $m['created']), 'by' => $m['by'], 'reason' => $m['reason'], 'theme' => $m['theme'], 'database' => size_format($m['database_bytes']), 'files' => $m['files_bytes'] ? size_format($m['files_bytes']) : 'not included'] + ($m['notes'] ? ['notes' => $m['notes']] : []);
+                return ['id' => $m['id'], 'when' => wp_date('Y-m-d H:i', $m['created']), 'by' => $m['by'], 'reason' => $m['reason'], 'theme' => $m['theme'], 'database' => size_format($m['database_bytes']), 'files' => $m['files_bytes'] ? size_format($m['files_bytes']) : 'not included'] + (!empty($m['nightly']) ? ['nightly' => true] : []) + ($m['notes'] ? ['notes' => $m['notes']] : []);
             }, Site_MCP_Backup::all())];
         },
     ]);

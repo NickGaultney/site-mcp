@@ -11,12 +11,14 @@ global $wpdb;
 foreach (['site_mcp_log', 'site_mcp_oauth_clients', 'site_mcp_oauth_grants', 'site_mcp_oauth_tokens', 'site_mcp_heavy'] as $table) {
     $wpdb->query("DROP TABLE IF EXISTS {$wpdb->prefix}$table");
 }
-foreach (['site_mcp_db_version', 'site_mcp_oauth_db', 'site_mcp_groups', 'site_mcp_instructions', 'site_mcp_check', 'site_mcp_known_groups', 'site_mcp_previews', 'site_mcp_preview_plans', 'site_mcp_switch', 'site_mcp_health', 'site_mcp_health_db', 'site_mcp_alert_email', 'site_mcp_block_ai_training', 'site_mcp_audit', 'site_mcp_seo_business', 'site_mcp_llms', 'site_mcp_llms_cache', 'site_mcp_hub', 'site_mcp_tick'] as $option) {
+foreach (['site_mcp_db_version', 'site_mcp_oauth_db', 'site_mcp_groups', 'site_mcp_instructions', 'site_mcp_check', 'site_mcp_known_groups', 'site_mcp_previews', 'site_mcp_preview_plans', 'site_mcp_switch', 'site_mcp_health', 'site_mcp_health_db', 'site_mcp_alert_email', 'site_mcp_block_ai_training', 'site_mcp_audit', 'site_mcp_seo_business', 'site_mcp_llms', 'site_mcp_llms_cache', 'site_mcp_hub', 'site_mcp_updates', 'site_mcp_updates_run', 'site_mcp_updates.lock', 'site_mcp_tick'] as $option) {
     delete_option($option);
 }
 delete_transient('site_mcp_git_check');
 wp_clear_scheduled_hook('site_mcp_health_check');
 wp_clear_scheduled_hook('site_mcp_hub_sync');
+wp_unschedule_hook('site_mcp_updates_nightly');
+wp_unschedule_hook('site_mcp_updates_work');
 @unlink(WPMU_PLUGIN_DIR . '/site-mcp-preview.php');
 delete_metadata('user', 0, 'site_mcp_access', '', true);
 foreach (get_users(['fields' => 'ID']) as $user_id) {

@@ -41,6 +41,15 @@ test('WordPress downloads and installs the update from the fake source', functio
     assert_contains('Fixture basic v2', http('GET', 'shortcode/')['body']);
 });
 
+test('published theme and WordPress versions show up as available updates', function () {
+    assert_same([], theme_updates());
+    publish_theme('twentytwentyfive', '99.0');
+    assert_same(['twentytwentyfive' => '99.0'], theme_updates());
+    assert_same('99.0', publish_core('99.0'));
+    $zip = http('GET', '_updates/themes/twentytwentyfive/99.0.zip');
+    assert_same(200, $zip['status'], 'The theme zip downloads from the fake source');
+});
+
 test('email is captured instead of sent', function () {
     assert_same([], sent_mail());
     assert_true(wp_mail('owner@example.test', 'Hello', 'Body text'), 'wp_mail reports success');
