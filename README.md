@@ -45,7 +45,7 @@ tests/run.sh --remove                 # delete this copy's test site and databas
 It builds a throwaway WordPress site, installs Site MCP from the working copy (as `release.sh` would zip it, uncommitted changes included), runs the tests and exits non-zero if any fail. It needs WP-CLI, MariaDB and PHP with the zip extension. The first run asks for sudo once, to create a `site_mcp_tests` database user that can only touch `smt_*` databases.
 
 - **Where it lives:** everything is under `~/.cache/site-mcp-tests/`: a shared WordPress download, and a folder, database and localhost port for each working copy, so several worktrees can run tests at once. The site is rebuilt on every run, and each test file starts from the same freshly installed copy of it.
-- **What tests do:** tests drive the plugin only from outside, as an administrator: `tool('site_overview')` calls a tool and returns its result, and `http('GET', 'wp-json/...')` makes a real request to the site; `admin_http()` and `admin_post()` (a wp-admin form, with its nonce) do the same signed in. Email is captured rather than sent, and `sent_mail()` lists it. Fixture plugins published with `publish_plugin()` (and themes with `publish_theme()`, and WordPress versions with `publish_core()`) are offered as updates by a fake update source. The helpers are in `tests/lib/harness.php` and `tests/lib/fixtures.php`, and `tests/test-harness.php` shows each one in use.
+- **What tests do:** tests drive the plugin only from outside, as an administrator: `tool('site_overview')` calls a tool and returns its result, and `http('GET', 'wp-json/...')` makes a real request to the site; `admin_http()` and `admin_post()` (a wp-admin form, with its nonce) do the same signed in, and `load_everywhere()` loads a PHP file both in the test and in the site's own requests, for example to register test checks. Email is captured rather than sent, and `sent_mail()` lists it. Fixture plugins published with `publish_plugin()` (and themes with `publish_theme()`, and WordPress versions with `publish_core()`) are offered as updates by a fake update source. The helpers are in `tests/lib/harness.php` and `tests/lib/fixtures.php`, and `tests/test-harness.php` shows each one in use.
 - **What it can reach:** the test site can't reach any outside host except WordPress.org's plugin directory, and its WordPress.org update checks go to the fake source.
 
 ## Layout
@@ -64,11 +64,14 @@ It builds a throwaway WordPress site, installs Site MCP from the working copy (a
   - `class-analytics.php`: built-in cookie-free analytics, the Analytics dashboard and the `analytics_report` tool, with `assets/analytics.*`.
   - `class-robots.php`: AI crawler rules added to robots.txt, and the switch that blocks AI training bots.
   - `class-takeover.php`: switches FileBird and Site Kit off once, when the built-in features can safely replace them.
+  - `class-audit.php`: the audit engine behind Site Check: sections of registered checks, scores, stored findings and one-click fixes.
+  - `class-site-check.php`: the Site Check page in wp-admin (Overview plus a tab per section), with `assets/site-check.*`.
+  - `audits/*.php`: each section's checks, fixes and tab, registered on `site_mcp_register_audits` and `site_mcp_site_check_tabs`.
   - `class-updates.php`: the nightly update run, a resumable queue (backup, the list of updates, each item, the report), reported by `updates_status`. For now it's a dry run that changes nothing.
   - `class-share.php`: sharing improvements with the inbox (registration, scrubbing names, domains and secrets, sending).
   - `guides/`: standard guides adopted from shared improvements, served by the `guide` tool (format in its README).
   - `tools/*.php`: the tools, one file per group.
 - `rebuild/`: the rebuild kit (not in the zip).
-- `tests/`: the test harness and tests (not in the zip).
+- `tests/`: the test harness and tests, with files they load in `tests/fixtures/` (not in the zip).
 - `.claude/skills/review-suggestions/`: how to review the inbox and adopt standards (not in the zip).
 - `vendor/plugin-update-checker`: [YahnisElsts/plugin-update-checker](https://github.com/YahnisElsts/plugin-update-checker) v5.7, MIT licensed.

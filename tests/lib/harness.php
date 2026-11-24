@@ -155,6 +155,19 @@ function admin_cookies()
     return $cookies[$user_id];
 }
 
+/**
+ * Loads a PHP file in this process and, as a must-use plugin, in every request
+ * the site serves from now on (for example to register test checks that the
+ * Site Check page must show too). It is loaded before plugins in requests but
+ * after them here, so hook into plugins_loaded if that matters (did_action()).
+ */
+function load_everywhere($file)
+{
+    $file = realpath($file);
+    file_put_contents(WPMU_PLUGIN_DIR . '/test-' . md5($file) . '.php', '<?php require ' . var_export($file, true) . ";\n");
+    require $file;
+}
+
 /** Email the site has "sent" since this test file started, oldest first: [{to: [], subject, message, headers, attachments}]. */
 function sent_mail()
 {
