@@ -43,12 +43,27 @@ class Site_MCP_Audit
      * @param array $def {
      *   section, title (the button's action, e.g. "Turn off the file editors"),
      *   cap (default manage_options), apply (callable(): string, what was done),
-     *   undo (optional callable(): string)
+     *   undo (optional callable(): string),
+     *   applied (optional callable(): bool, whether the fix is in place; with undo, the fix is
+     *            listed under "Fixes applied" with an Undo button),
+     *   done (what is in place while it's applied, e.g. "XML-RPC is turned off"; default title)
      * }
      */
     public static function fix($id, array $def)
     {
-        self::$fixes[$id] = $def + ['cap' => 'manage_options', 'undo' => null];
+        self::$fixes[$id] = $def + ['cap' => 'manage_options', 'undo' => null, 'applied' => null, 'done' => $def['title']];
+    }
+
+    /** The fixes of a section that are in place and can be undone: [{id, title}]. */
+    public static function applied_fixes($section)
+    {
+        $applied = [];
+        foreach (self::fixes() as $id => $fix) {
+            if ($fix['section'] === $section && $fix['undo'] && $fix['applied'] && call_user_func($fix['applied'])) {
+                $applied[] = ['id' => $id, 'title' => $fix['done']];
+            }
+        }
+        return $applied;
     }
 
     private static function load()
@@ -192,7 +207,7 @@ class Site_MCP_Audit
     /**
      * A section's stored results as the tools and the page show them: findings
      * most severe first (with "fix" only when that fix exists), what passed,
-     * and what couldn't be checked.
+     * what couldn't be checked, and the fixes in place that can be undone.
      */
     public static function report($section)
     {
@@ -223,7 +238,7 @@ class Site_MCP_Audit
         }
         $rank = array_flip(array_keys(self::SEVERITIES));
         usort($findings, fn ($a, $b) => $rank[$a['severity']] <=> $rank[$b['severity']]);
-        return $report + ['findings' => $findings, 'passed' => $passed, 'could_not_check' => $unknown];
+        return $report + ['findings' => $findings, 'passed' => $passed, 'could_not_check' => $unknown, 'fixes_applied' => self::applied_fixes($section)];
     }
 
     /** Applies a registered fix, then re-runs its section so the finding clears. Returns what was done. */

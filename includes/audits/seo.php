@@ -668,6 +668,7 @@ add_action('site_mcp_register_audits', function () {
             update_option('blog_public', '1');
             return 'Search engines can index the site again (Settings → Reading).';
         },
+        // No "applied": being indexable is the normal state, not a fix to list with an Undo button.
         'undo'    => function () {
             update_option('blog_public', '0');
             return 'The site asks search engines not to index it again.';
