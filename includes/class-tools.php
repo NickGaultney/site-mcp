@@ -21,6 +21,7 @@ class Site_MCP_Tools
         'abilities' => 'Abilities registered by other plugins (for example Fluent Cart orders, customers, coupons and reports)',
         'theme'     => 'Theme code: PHP, CSS, JS, theme.json, patterns and template files, with version history and undo (administrators only)',
         'plugins'   => 'Plugins: list, install from WordPress.org, and turn on and off, with the site checked after each change (administrators only)',
+        'audits'    => 'Site Check: the security, SEO and AI audits and their fixes, such as SEO titles and descriptions',
         'features'  => 'Site Features: custom functionality such as post types, a CRM or email automations, built as its own plugin so it survives a theme change, with version history and undo (administrators only)',
     ];
 
