@@ -79,9 +79,11 @@ mkdir -p "$state/hub"
 hub_port=$(free_port)
 hub_url="http://127.0.0.1:$hub_port"
 hub_token=$(head -c 12 /dev/urandom | base64 | tr -d '/+=')
+# INBOX_WAKE=off: the hub doesn't wake the site on its own schedule, so wake-ups never land in the middle
+# of a test. Tests that need one ask for it (POST /v1/admin/fleet/<id>/wake, see tests/test-tick.php).
 start_hub() {
     rm -rf "$state/hub/data"
-    INBOX_ADMIN_TOKEN="$hub_token" INBOX_DATA_DIR="$state/hub/data" INBOX_LISTEN_ADDR="127.0.0.1:$hub_port" \
+    INBOX_WAKE=off INBOX_ADMIN_TOKEN="$hub_token" INBOX_DATA_DIR="$state/hub/data" INBOX_LISTEN_ADDR="127.0.0.1:$hub_port" \
         "$state/hub/site-mcp-inbox" serve >> "$state/hub/hub.log" 2>&1 &
     hub_pid=$!
     echo "$hub_pid" > "$state/hub.pid"

@@ -142,3 +142,29 @@ function install_wordpress_org_plugin($slug, $main_file)
         fail("Couldn't activate $slug: " . $result->get_error_message());
     }
 }
+
+/* ---------- The update run ---------- */
+
+/**
+ * Stops the run's requests to itself from reaching the site, as if they were
+ * lost, so the test works the queue by hand. Returns the list of requests
+ * stopped. release_continues() lets them through again.
+ */
+function hold_continues()
+{
+    $sent = new ArrayObject();
+    $GLOBALS['held_continues'] = function ($pre, $args, $url) use ($sent) {
+        if (str_contains($url, 'site-mcp/v1/updates/continue')) {
+            $sent[] = $url;
+            return ['headers' => [], 'body' => '', 'response' => ['code' => 202, 'message' => 'Accepted'], 'cookies' => [], 'filename' => null];
+        }
+        return $pre;
+    };
+    add_filter('pre_http_request', $GLOBALS['held_continues'], 5, 3);
+    return $sent;
+}
+
+function release_continues()
+{
+    remove_filter('pre_http_request', $GLOBALS['held_continues'], 5);
+}

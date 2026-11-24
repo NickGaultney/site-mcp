@@ -17,10 +17,7 @@ function hub_down($down = true)
     $down ? add_filter('pre_http_request', $block, 5, 3) : remove_filter('pre_http_request', $block, 5);
 }
 
-/** Stops the run's requests to itself, so each test works the queue in this process. */
-add_filter('pre_http_request', function ($pre, $args, $url) {
-    return str_contains($url, 'site-mcp/v1/updates/continue') ? ['headers' => [], 'body' => '', 'response' => ['code' => 202, 'message' => 'Accepted'], 'cookies' => [], 'filename' => null] : $pre;
-}, 5, 3);
+hold_continues(); // Each test works the run's queue in this process.
 
 /** Runs tonight's update run to the end, in this process. */
 function nightly_run()
