@@ -63,6 +63,7 @@ It builds a throwaway WordPress site, installs Site MCP from the working copy (a
   - `class-media-folders.php`: built-in Media Library folders (FileBird's tables), with `assets/media-folders.*`.
   - `class-analytics.php`: built-in cookie-free analytics, the Analytics dashboard and the `analytics_report` tool, with `assets/analytics.*`.
   - `class-robots.php`: AI crawler rules added to robots.txt, and the switch that blocks AI training bots.
+  - `class-llms.php`: `/llms.txt`, the guide for AI assistants, built from the site and the owner's intro and page choice (the `llms_txt_update` tool is in `tools/llms.php`).
   - `class-takeover.php`: switches FileBird and Site Kit off once, when the built-in features can safely replace them.
   - `class-audit.php`: the audit engine behind Site Check: sections of registered checks, scores, stored findings and one-click fixes.
   - `class-site-check.php`: the Site Check page in wp-admin (Overview plus a tab per section), with `assets/site-check.*`.

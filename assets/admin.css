@@ -368,6 +368,12 @@ a.smcp-btn { text-decoration: none; display: inline-flex; align-items: center; }
 .smcp-field p { color: var(--smcp-ink-2); font-size: 13px; margin: 2px 0 8px; }
 .smcp .smcp-field textarea { resize: vertical; line-height: 1.55; }
 
+/* llms.txt card: the page list is greyed out while pages are chosen automatically. */
+.smcp-llms .smcp-toggles { margin-top: 16px; }
+.smcp-llms__pages { columns: 2 220px; margin: 12px 0 0; padding: 0; list-style: none; }
+.smcp-llms__pages li { margin: 0 0 6px; break-inside: avoid; }
+.smcp-llms:has(input[name="auto"]:checked) .smcp-llms__pages { opacity: .5; pointer-events: none; }
+
 /* Activity feed */
 .smcp-feed { margin: 0; padding: 0; list-style: none; position: relative; }
 .smcp-feed::before { content: ""; position: absolute; left: 13px; top: 8px; bottom: 8px; width: 2px; background: var(--smcp-line); }

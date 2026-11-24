@@ -30,6 +30,7 @@ require SITE_MCP_DIR . 'class-seo.php';
 require SITE_MCP_DIR . 'class-robots.php';
 require SITE_MCP_DIR . 'class-audit.php';
 require SITE_MCP_DIR . 'class-site-check.php';
+require SITE_MCP_DIR . 'class-llms.php';
 require_once SITE_MCP_DIR . 'class-preview.php'; // The must-use preview loader may have loaded it already.
 require SITE_MCP_DIR . 'class-server.php';
 require SITE_MCP_DIR . 'class-oauth.php';
@@ -70,6 +71,7 @@ add_action('plugins_loaded', function () {
     Site_MCP_Seo::boot();
     Site_MCP_Robots::boot();
     Site_MCP_Site_Check::boot();
+    Site_MCP_Llms::boot();
     Site_MCP_Server::boot();
     Site_MCP_OAuth::boot();
     Site_MCP_Admin::boot();
