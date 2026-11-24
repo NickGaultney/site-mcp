@@ -278,6 +278,7 @@ class Site_MCP_Updates
         } else {
             wp_unschedule_hook(self::WORK);
             Site_MCP_Hub::report(self::report($run)); // The run finished in this request.
+            Site_MCP_Audit::after_update_run();
         }
     }
 

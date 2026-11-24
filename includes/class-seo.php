@@ -158,10 +158,11 @@ class Site_MCP_Seo
      * Fetches a page as a logged-out visitor and returns its head as search engines and AI crawlers
      * see it, whoever printed the tags: status, url, title, description, canonical, robots, og
      * (property => first value), twitter, schema (JSON-LD nodes, @graph flattened), json_ld_errors,
-     * counts (how many of each tag, to spot duplicates) and html.
+     * counts (how many of each tag, to spot duplicates), html and headers (lower-case name => value,
+     * repeated headers joined with ", ").
      * $target is a post (ID or object), a path on this site, or a full URL on it.
      */
-    public static function page($target)
+    public static function page($target, $timeout = 20)
     {
         if ($target instanceof WP_Post || is_int($target) || ctype_digit((string) $target)) {
             $url = get_permalink($target);
@@ -171,12 +172,16 @@ class Site_MCP_Seo
         } else {
             $url = str_starts_with((string) $target, 'http') ? (string) $target : home_url('/' . ltrim((string) $target, '/'));
         }
-        $response = wp_remote_get(add_query_arg('site_mcp_nocache', time(), $url), ['timeout' => 20, 'redirection' => 3, 'cookies' => []]);
+        $response = wp_remote_get(add_query_arg('site_mcp_nocache', time(), $url), ['timeout' => $timeout, 'redirection' => 3, 'cookies' => []]);
         if (is_wp_error($response)) {
             throw new Site_MCP_Error("Couldn't load $url: " . $response->get_error_message());
         }
         $html = wp_remote_retrieve_body($response);
-        return ['status' => wp_remote_retrieve_response_code($response), 'url' => $url] + self::parse($html) + ['html' => $html];
+        $headers = [];
+        foreach (wp_remote_retrieve_headers($response) as $name => $value) {
+            $headers[strtolower($name)] = implode(', ', (array) $value);
+        }
+        return ['status' => wp_remote_retrieve_response_code($response), 'url' => $url] + self::parse($html) + ['html' => $html, 'headers' => $headers];
     }
 
     /** The head tags in an HTML page; see page(). */

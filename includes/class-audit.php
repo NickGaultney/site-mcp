@@ -10,6 +10,10 @@ defined('ABSPATH') || exit;
  * on each page load. One-click fixes are registered the same way, and a
  * finding names the fix that resolves it.
  * includes/audits/security.php shows how a section adds its checks and tab.
+ *
+ * Every section runs each night after the update run, or on its own a while
+ * after the run's start time when no run started them (updates may be off),
+ * and the hub gets a summary: scores and critical findings.
  */
 class Site_MCP_Audit
 {
@@ -17,6 +21,16 @@ class Site_MCP_Audit
     const SECTIONS = ['security' => 'Security', 'seo' => 'SEO', 'llm' => 'AI & LLMs', 'updates' => 'Updates'];
     /** Most severe first. Each is also a check's weight in its section's score. */
     const SEVERITIES = ['critical' => 10, 'warning' => 3, 'info' => 1];
+    /** The nightly audits' event: due as soon as an update run finishes, otherwise NIGHTLY_AFTER the run's start time. */
+    const NIGHTLY = 'site_mcp_audits_nightly';
+    const NIGHTLY_AFTER = 2 * HOUR_IN_SECONDS;
+    /** When the nightly audits last started. */
+    const LAST_NIGHTLY = 'site_mcp_audits_nightly_last';
+    /** The nightly audits in progress: {started, pending: [sections], attempts: {section: n}} (autoload off). */
+    const NIGHTLY_RUN = 'site_mcp_audits_nightly_run';
+    const NIGHTLY_LOCK = 'site_mcp_audits_nightly.lock';
+    /** Who the activity log says ran the nightly audits. */
+    const FROM = 'Nightly audits';
 
     private static $checks = [];
     private static $fixes = [];
@@ -30,7 +44,7 @@ class Site_MCP_Audit
      *   applies (optional callable(): bool; when false the check is left out),
      *   run (callable(): null|array: nothing when the check passes, else one finding or a list of them;
      *        a finding is {title, explanation, id?, severity?, items?, fix?}, items being post IDs,
-     *        strings or {label, url}. Throw to report that the check couldn't run, with why.)
+     *        strings or {label, url?, edit?, post_id?}. Throw to report that the check couldn't run, with why.)
      * }
      */
     public static function check($id, array $def)
@@ -64,6 +78,19 @@ class Site_MCP_Audit
             }
         }
         return $applied;
+    }
+
+    public static function boot()
+    {
+        add_action(self::NIGHTLY, [__CLASS__, 'nightly']);
+        // While the nightly audits are going, the hub wakes the site every minute to carry them on.
+        add_filter('site_mcp_tick_running', fn ($running) => $running || self::nightly_run());
+        self::schedule();
+    }
+
+    public static function deactivate()
+    {
+        wp_unschedule_hook(self::NIGHTLY);
     }
 
     private static function load()
@@ -118,6 +145,8 @@ class Site_MCP_Audit
         $sections = $section === null ? self::sections() : [self::section_arg($section)];
         $state = self::stored();
         foreach ($sections as $key) {
+            // Lets a section drop what it gathered for an earlier run in this request, such as fetched pages.
+            do_action('site_mcp_audit_start', $key);
             $results = [];
             foreach (self::checks($key) as $id => $check) {
                 $results[$id] = self::run_check($id, $check);
@@ -182,7 +211,8 @@ class Site_MCP_Audit
             ]);
         }
         if (is_array($item)) {
-            return array_map('strval', array_intersect_key($item, array_flip(['label', 'url', 'edit']))) + ['label' => ''];
+            $out = array_map('strval', array_intersect_key($item, array_flip(['label', 'url', 'edit']))) + ['label' => ''];
+            return $out + (empty($item['post_id']) ? [] : ['post_id' => (int) $item['post_id']]);
         }
         return ['label' => (string) $item];
     }
@@ -264,5 +294,150 @@ class Site_MCP_Audit
         $message = (string) call_user_func($fix[$action]);
         self::run($fix['section']);
         return $message;
+    }
+
+    /* ---------- Nightly ---------- */
+
+    /**
+     * Keeps the nightly audits' event at their next time: the update run's
+     * start time plus NIGHTLY_AFTER, skipping a night they've already run
+     * since the start time (after the run, say). One that's already due is
+     * left for WP-Cron.
+     */
+    public static function schedule()
+    {
+        $at = wp_next_scheduled(self::NIGHTLY);
+        if ($at && $at <= time()) {
+            return;
+        }
+        $start = Site_MCP_Updates::next_start(time() - self::NIGHTLY_AFTER);
+        if ((int) get_option(self::LAST_NIGHTLY, 0) >= $start) {
+            $start = Site_MCP_Updates::next_start($start);
+        }
+        $want = $start + self::NIGHTLY_AFTER;
+        if ($at !== $want) {
+            wp_unschedule_hook(self::NIGHTLY);
+            wp_schedule_single_event($want, self::NIGHTLY);
+        }
+    }
+
+    /**
+     * The update run has finished: the nightly audits start again from the
+     * first section, due now, so the next WP-Cron run or wake-up from the hub
+     * runs them.
+     */
+    public static function after_update_run()
+    {
+        delete_option(self::NIGHTLY_RUN);
+        wp_unschedule_hook(self::NIGHTLY);
+        wp_schedule_single_event(time(), self::NIGHTLY);
+    }
+
+    /** The nightly audits in progress, or null. */
+    private static function nightly_run()
+    {
+        wp_cache_delete(self::NIGHTLY_RUN, 'options');
+        $run = get_option(self::NIGHTLY_RUN);
+        return is_array($run) ? $run : null;
+    }
+
+    /**
+     * The nightly event: runs one section (some fetch many pages, so each
+     * gets a request of its own) and makes the event due again for the next.
+     * After the last, the summary goes to the hub, kept until the hub has it
+     * like a run's report. While an update run is going they wait: the run
+     * makes them due when it finishes.
+     */
+    public static function nightly()
+    {
+        if ((Site_MCP_Updates::run()['status'] ?? '') === 'running' || !self::lock()) {
+            return;
+        }
+        try {
+            $run = self::nightly_run();
+            if (!$run) {
+                $run = ['started' => time(), 'pending' => self::sections(), 'attempts' => []];
+                update_option(self::LAST_NIGHTLY, time(), true);
+            }
+            $section = array_shift($run['pending']);
+            if ($section !== null && ($run['attempts'][$section] = ($run['attempts'][$section] ?? 0) + 1) <= Site_MCP_Updates::ATTEMPTS) {
+                update_option(self::NIGHTLY_RUN, ['pending' => array_merge([$section], $run['pending'])] + $run, false); // A request that dies here counts as an attempt.
+                Site_MCP_Health::$exempt = true; // Some checks fetch pages or ask other services.
+                if (function_exists('set_time_limit')) {
+                    @set_time_limit(0);
+                }
+                self::run($section);
+                wp_cache_delete('alloptions', 'options'); // The checks' requests to the site may have changed WP-Cron's events.
+            }
+            if ($run['pending']) {
+                update_option(self::NIGHTLY_RUN, $run, false);
+                wp_unschedule_hook(self::NIGHTLY);
+                wp_schedule_single_event(time(), self::NIGHTLY);
+                return;
+            }
+            delete_option(self::NIGHTLY_RUN);
+        } finally {
+            self::unlock();
+        }
+        self::schedule();
+        $reports = array_map([__CLASS__, 'report'], self::sections());
+        $critical = array_sum(array_map(fn ($r) => $r['counts']['critical'], $reports));
+        $scores = implode(', ', array_map(fn ($r) => $r['label'] . ' ' . ($r['score'] ?? '-'), $reports));
+        Site_MCP_Log::add('audit_run', ['from' => self::FROM], 'ok', "Ran the nightly audits ($scores)" . ($critical ? sprintf(_n(', with %d critical finding.', ', with %d critical findings.', $critical), $critical) : '.'));
+        Site_MCP_Hub::report(['versions' => Site_MCP_Hub::versions(), 'audits' => self::summary()]);
+    }
+
+    /** Only one request runs the nightly audits at a time. A lock older than LOCK_SECONDS is taken to be from a request that died. */
+    private static function lock()
+    {
+        global $wpdb;
+        if ($wpdb->query($wpdb->prepare("INSERT IGNORE INTO $wpdb->options (option_name, option_value, autoload) VALUES (%s, %s, 'off')", self::NIGHTLY_LOCK, time()))) {
+            return true;
+        }
+        $held = (int) $wpdb->get_var($wpdb->prepare("SELECT option_value FROM $wpdb->options WHERE option_name = %s", self::NIGHTLY_LOCK));
+        return $held < time() - Site_MCP_Updates::LOCK_SECONDS && $wpdb->query($wpdb->prepare("UPDATE $wpdb->options SET option_value = %s WHERE option_name = %s AND option_value = %s", time(), self::NIGHTLY_LOCK, $held));
+    }
+
+    private static function unlock()
+    {
+        global $wpdb;
+        $wpdb->delete($wpdb->options, ['option_name' => self::NIGHTLY_LOCK]);
+    }
+
+    /**
+     * The audits as the hub has them: each section's score and its critical
+     * findings by ID and title, with no explanations or pages, so no customer
+     * data. A finding's title goes to the hub, so it must not hold any either.
+     * The checks that couldn't run are listed, so the hub doesn't take what
+     * they found before as fixed.
+     */
+    public static function summary()
+    {
+        $sections = [];
+        $stored = self::stored();
+        foreach (self::sections() as $key) {
+            if (!isset($stored[$key])) {
+                continue;
+            }
+            $critical = $unknown = [];
+            foreach ($stored[$key]['results'] as $check => $r) {
+                if ($r['status'] === 'unknown') {
+                    $unknown[] = (string) $check;
+                }
+                foreach ($r['status'] === 'fail' ? $r['findings'] : [] as $f) {
+                    if ($f['severity'] === 'critical') {
+                        $critical[] = ['id' => $f['id'], 'check' => (string) $check, 'title' => $f['title']];
+                    }
+                }
+            }
+            $sections[] = [
+                'section'  => $key,
+                'score'    => $stored[$key]['score'],
+                'checked'  => gmdate('Y-m-d\TH:i:s\Z', $stored[$key]['checked']),
+                'critical' => $critical,
+                'unknown'  => $unknown,
+            ];
+        }
+        return ['sections' => $sections];
     }
 }
