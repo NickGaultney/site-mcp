@@ -20,12 +20,21 @@ defined('ABSPATH') || exit;
  * wake key, a second secret it issues at registration and keeps so it can
  * send it. The key can only make due work run early, so it is not the token.
  * Without the hub, WP-Cron runs the same work when the site gets visits.
+ *
+ * Each update run reports to the hub when it starts (so the hub wakes the
+ * site every minute while it runs) and when it ends. A run's final report
+ * is kept until the hub has it: if the hub can't be reached, or hasn't
+ * approved the site yet, the hourly check and the next run send it.
  */
 class Site_MCP_Hub
 {
     const OPTION = 'site_mcp_hub';
     /** Runs once, straight after activation, so the site registers without waiting for the hourly check. */
     const HOOK = 'site_mcp_hub_sync';
+    /** Finished runs' reports the hub doesn't have yet, oldest first. */
+    const REPORTS = 'site_mcp_hub_reports';
+    /** How many unsent reports are kept. Older ones are dropped: the hub only needs the latest. */
+    const KEEP_REPORTS = 5;
     /** When the last tick ran (autoload off). */
     const TICKED = 'site_mcp_tick';
     /** Ticks closer together than this run nothing. The hub wakes a site at most once a minute. */
@@ -116,7 +125,84 @@ class Site_MCP_Hub
             $s['error'] = $e->getMessage();
         }
         self::save($s);
+        if ($s['approved']) {
+            self::send_reports();
+        }
         return self::status();
+    }
+
+    /**
+     * Sends a run's report to the hub. A finished run's report ($keep) is
+     * kept until the hub has it; one sent as a run starts is only worth
+     * sending now. Reports kept from before go first, so the hub gets them
+     * in order. Never throws.
+     */
+    public static function report(array $report, $keep = true)
+    {
+        if ($keep) {
+            $queue = self::queued();
+            $queue[] = $report + ['kept' => time()];
+            update_option(self::REPORTS, array_slice($queue, -self::KEEP_REPORTS), false);
+        }
+        $error = self::send_reports();
+        if ($error === null && !$keep && self::token() !== '') {
+            try {
+                self::request('POST', '/v1/status/report', $report);
+            } catch (Site_MCP_Error $e) {
+                // The run's final report is the one that matters, and it's kept.
+            }
+        }
+        if ($error !== null && $keep) {
+            self::log($report, 'error', "Couldn't send the report of update run {$report['run']['id']} to the hub: $error It's kept, and sent with the hourly check or the next run.");
+        }
+    }
+
+    /** The kept reports, oldest first. */
+    private static function queued()
+    {
+        wp_cache_delete(self::REPORTS, 'options');
+        $queue = get_option(self::REPORTS, []);
+        return is_array($queue) ? array_values($queue) : [];
+    }
+
+    /**
+     * Sends the kept reports, oldest first, stopping at the first the hub
+     * doesn't take. Returns null when none are left, or why one wasn't sent.
+     */
+    private static function send_reports()
+    {
+        $queue = self::queued();
+        while ($queue) {
+            if (self::token() === '') {
+                return "This site hasn't registered with the hub yet.";
+            }
+            $report = $queue[0];
+            $kept = (int) ($report['kept'] ?? 0);
+            unset($report['kept']);
+            try {
+                [$code, $data] = self::request('POST', '/v1/status/report', $report);
+            } catch (Site_MCP_Error $e) {
+                return $e->getMessage() . '.';
+            }
+            if ($code === 401 || $code === 403 || $code >= 500) {
+                // Re-registering (401) or approval (403) comes from the hourly check.
+                return 'The hub answered: ' . ($data['error'] ?? "HTTP $code") . '.';
+            }
+            array_shift($queue);
+            update_option(self::REPORTS, $queue, false);
+            $run = $report['run']['id'];
+            if ($code === 200) {
+                self::log($report, 'ok', "Sent the report of update run $run to the hub." . ($kept && time() - $kept > MINUTE_IN_SECONDS ? ' It was kept since ' . wp_date('Y-m-d H:i', $kept) . '.' : ''));
+            } else {
+                self::log($report, 'error', "The hub refused the report of update run $run, so it was dropped: " . ($data['error'] ?? "HTTP $code"));
+            }
+        }
+        return null;
+    }
+
+    private static function log(array $report, $status, $message)
+    {
+        Site_MCP_Log::add('hub_report', ['from' => Site_MCP_Updates::FROM, 'run' => $report['run']['id']], $status, $message);
     }
 
     private static function register()
