@@ -461,6 +461,90 @@ class Site_MCP_Seo
         ]);
     }
 
+    /** schema.org opening hours: days ("Mo", "Mo-Fr", "Mo,We,Fr") and an optional time range ("09:00-17:00"). */
+    const OPENING_HOURS = '/^(Mo|Tu|We|Th|Fr|Sa|Su)([-,](Mo|Tu|We|Th|Fr|Sa|Su))*( ([01]\d|2[0-4]):[0-5]\d-([01]\d|2[0-4]):[0-5]\d)?$/';
+    const ADDRESS_FIELDS = ['street', 'locality', 'region', 'postal_code', 'country'];
+
+    /**
+     * Saves changes to the business details (see business()). Only the keys passed change, and within
+     * address only the parts passed; an empty value clears a detail. Every value is checked first, so
+     * one mistake saves nothing. Returns business() afterwards.
+     */
+    public static function save_business(array $changes)
+    {
+        $saved = (array) get_option(self::BUSINESS, []);
+        $errors = [];
+        foreach (['name' => 200, 'description' => 500, 'price_range' => 20] as $key => $max) {
+            if (array_key_exists($key, $changes)) {
+                $saved[$key] = trim(sanitize_text_field((string) $changes[$key]));
+                if (mb_strlen($saved[$key]) > $max) {
+                    $errors[] = "$key is longer than $max characters.";
+                }
+            }
+        }
+        if (array_key_exists('type', $changes)) {
+            $saved['type'] = trim((string) $changes['type']);
+            if ($saved['type'] !== '' && !preg_match('/^[A-Z][A-Za-z]{2,60}$/', $saved['type'])) {
+                $errors[] = "type \"{$saved['type']}\" isn't a schema.org type: use one such as Organization, OnlineStore, LocalBusiness or Store, or leave it empty to choose automatically.";
+            }
+        }
+        if (array_key_exists('logo', $changes)) {
+            try {
+                $saved['logo'] = self::image($changes['logo'])[0];
+            } catch (Site_MCP_Error $e) {
+                $errors[] = 'logo must be a media library image ID or a full image URL.';
+            }
+        }
+        if (array_key_exists('telephone', $changes)) {
+            $saved['telephone'] = trim((string) $changes['telephone']);
+            if ($saved['telephone'] !== '' && !preg_match('/^\+?[0-9][0-9 ().\/-]{4,28}$/', $saved['telephone'])) {
+                $errors[] = "telephone \"{$saved['telephone']}\" isn't a phone number. Write it as customers would dial it, best with the country code (+44 1422 555 0100).";
+            }
+        }
+        if (array_key_exists('email', $changes)) {
+            $saved['email'] = trim((string) $changes['email']);
+            if ($saved['email'] !== '' && !is_email($saved['email'])) {
+                $errors[] = "email \"{$saved['email']}\" isn't an email address.";
+            }
+        }
+        if (array_key_exists('address', $changes)) {
+            $address = $changes['address'];
+            if ($address === '' || $address === null || $address === []) {
+                $saved['address'] = [];
+            } elseif (!is_array($address) || ($unknown = array_diff(array_keys($address), self::ADDRESS_FIELDS))) {
+                $errors[] = 'address takes ' . implode(', ', self::ADDRESS_FIELDS) . (empty($unknown) ? '.' : ', not ' . implode(', ', $unknown) . '.');
+            } else {
+                $saved['address'] = (array) ($saved['address'] ?? []);
+                foreach ($address as $key => $value) {
+                    $saved['address'][$key] = trim(sanitize_text_field((string) $value));
+                }
+            }
+        }
+        if (array_key_exists('opening_hours', $changes)) {
+            $saved['opening_hours'] = array_values(array_filter(array_map(fn ($line) => trim(preg_replace('/\s+/', ' ', (string) $line)), (array) $changes['opening_hours']), 'strlen'));
+            foreach ($saved['opening_hours'] as $line) {
+                if (!preg_match(self::OPENING_HOURS, $line)) {
+                    $errors[] = "opening_hours \"$line\" isn't in the schema.org form: days then times, such as \"Mo-Fr 09:00-17:00\" or \"Sa 10:00-16:00\".";
+                }
+            }
+        }
+        if (array_key_exists('same_as', $changes)) {
+            $saved['same_as'] = array_values(array_filter(array_map(fn ($url) => trim((string) $url), (array) $changes['same_as']), 'strlen'));
+            foreach ($saved['same_as'] as $url) {
+                if (!preg_match('#^https?://[^\s/]+\.[^\s/]+#i', $url)) {
+                    $errors[] = "same_as \"$url\" isn't a full web address (https://…).";
+                }
+            }
+            $saved['same_as'] = array_map('esc_url_raw', $saved['same_as']);
+        }
+        if ($errors) {
+            throw new Site_MCP_Error(implode(' ', $errors) . ' Nothing was saved.');
+        }
+        $saved['address'] = array_filter((array) ($saved['address'] ?? []), 'strlen');
+        update_option(self::BUSINESS, array_filter($saved), false);
+        return self::business();
+    }
+
     private static function organization()
     {
         $b = self::business();
