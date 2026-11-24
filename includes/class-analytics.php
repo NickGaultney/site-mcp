@@ -386,6 +386,75 @@ class Site_MCP_Analytics
         ];
     }
 
+    /**
+     * AI assistants people arrive from, and what identifies them in a visit's source or referrer.
+     * A link's utm_source is stored as written, so ChatGPT's own links ("utm_source=chatgpt.com")
+     * are under chatgpt.com while visits it refers without one are under ChatGPT: both count.
+     */
+    const AI_ASSISTANTS = [
+        'ChatGPT'    => ['chatgpt', 'chat.openai.com'],
+        'Perplexity' => ['perplexity'],
+        'Claude'     => ['claude'],
+        'Gemini'     => ['gemini'],
+        'Copilot'    => ['copilot'],
+        'DeepSeek'   => ['deepseek'],
+        'Le Chat'    => ['chat.mistral.ai'],
+        'Meta AI'    => ['meta.ai'],
+        'Grok'       => ['grok.com'],
+    ];
+
+    /**
+     * Visits that arrived from an AI assistant in a range (each visitor once a day, by where their
+     * first page view came from): total, the previous period's total, by assistant, and the pages
+     * they landed on.
+     */
+    public static function ai_visits($range = '30d', $limit = 5)
+    {
+        global $wpdb;
+        [$from, $to, $prev_from, $prev_to] = self::dates($range);
+        $t = self::table();
+        $match = [];
+        foreach (array_merge(...array_values(self::AI_ASSISTANTS)) as $needle) {
+            $like = '%' . $wpdb->esc_like($needle) . '%';
+            $match[] = $wpdb->prepare('LOWER(source) LIKE %s OR LOWER(referrer) LIKE %s', $like, $like);
+        }
+        $visits = function ($from, $to) use ($wpdb, $t, $match) {
+            $w = $wpdb->prepare('day BETWEEN %s AND %s', $from, $to);
+            return $wpdb->get_results("SELECT e.source, e.referrer, e.path FROM $t e INNER JOIN (SELECT MIN(id) id FROM $t WHERE $w AND type = 'pageview' GROUP BY day, visitor) f ON f.id = e.id WHERE " . implode(' OR ', $match), ARRAY_A);
+        };
+        $assistants = $pages = [];
+        foreach ($visits($from, $to) as $visit) {
+            $name = self::assistant_of($visit['source'] . ' ' . $visit['referrer']);
+            $assistants[$name] = ($assistants[$name] ?? 0) + 1;
+            $pages[$visit['path']] = ($pages[$visit['path']] ?? 0) + 1;
+        }
+        arsort($assistants);
+        arsort($pages);
+        $list = fn ($counts) => array_map(fn ($name, $visitors) => ['name' => (string) $name, 'visitors' => $visitors], array_keys($counts), array_values($counts));
+        return [
+            'range'      => $range,
+            'from'       => $from,
+            'to'         => $to,
+            'total'      => array_sum($assistants),
+            'previous'   => count($visits($prev_from, $prev_to)),
+            'assistants' => $list($assistants),
+            'pages'      => array_slice($list($pages), 0, $limit),
+        ];
+    }
+
+    private static function assistant_of($text)
+    {
+        $text = strtolower($text);
+        foreach (self::AI_ASSISTANTS as $name => $needles) {
+            foreach ($needles as $needle) {
+                if (str_contains($text, $needle)) {
+                    return $name;
+                }
+            }
+        }
+        return 'Other';
+    }
+
     /* ---------- Dashboard ---------- */
 
     const CAP = 'edit_others_posts';

@@ -64,10 +64,11 @@ function test_audit_engine_register()
     ]);
 }
 
+// After the sections' own tabs (priority 10), so these replace them.
 add_action('site_mcp_site_check_tabs', function () {
     Site_MCP_Site_Check::tab('seo', ['label' => 'SEO', 'order' => 20, 'section' => 'seo']);
     Site_MCP_Site_Check::tab('llm', ['label' => 'AI & LLMs', 'order' => 30, 'section' => 'llm', 'render' => function ($key) {
         echo '<p>Custom tab content for ' . esc_html($key) . '</p>';
         Site_MCP_Site_Check::findings('llm', $key);
     }]);
-});
+}, 20);

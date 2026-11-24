@@ -69,8 +69,8 @@ test('a dry run backs up, lists what it would update, and changes nothing', func
     $run = tool('updates_status')['last_run'];
     assert_same('done', $run['status']);
     assert_true($run['dry_run'], 'It was a dry run');
-    assert_same(['backup', 'plan', 'items', 'report'], array_column($run['steps'], 'step'));
-    assert_same(['done', 'done', 'done', 'done'], array_column($run['steps'], 'status'));
+    assert_same(['backup', 'plan', 'fingerprint', 'items', 'report'], array_column($run['steps'], 'step'));
+    assert_same(['done', 'done', 'done', 'done', 'done'], array_column($run['steps'], 'status'));
     foreach (array_merge([$run], $run['steps']) as $timed) {
         assert_true(isset($timed['started'], $timed['finished'], $timed['seconds']), 'Has start, finish and duration: ' . wp_json_encode($timed));
     }
@@ -86,7 +86,7 @@ test('a dry run backs up, lists what it would update, and changes nothing', func
     assert_contains('2 updates', $run['message']);
 
     $logged = array_column(run_log(), 'message');
-    assert_contains('Would update Fixture Ok from 1.0 to 2.0.', $logged);
+    assert_contains('Would update Fixture Ok from 1.0 to 2.0. The layout check passes.', $logged);
     assert_contains("Backed up as {$run['backup']}.", $logged);
     release_continues();
 });
@@ -141,15 +141,24 @@ test('a run cut off part-way carries on where it stopped, without repeating fini
 
     $run = tool('updates_status')['last_run'];
     assert_same('running', $run['status']);
-    assert_same(['done', 'pending', 'pending', 'pending'], array_column($run['steps'], 'status'), 'Only the backup is done');
+    assert_same(['done', 'pending', 'pending', 'pending', 'pending'], array_column($run['steps'], 'status'), 'Only the backup is done');
     assert_same(1, count($continues), 'It asked the site to carry on');
     assert_true((bool) wp_next_scheduled('site_mcp_updates_work'), 'WP-Cron is the backstop if that request is lost');
 
     // The request to carry on was lost; WP-Cron (or the hub) wakes the run up, one piece at a time.
     do_action('site_mcp_updates_work');
     $run = tool('updates_status')['last_run'];
-    assert_same(['done', 'done', 'pending', 'pending'], array_column($run['steps'], 'status'), 'Then the list is made');
+    assert_same(['done', 'done', 'pending', 'pending', 'pending'], array_column($run['steps'], 'status'), 'Then the list is made');
     assert_same(['pending', 'pending', 'pending', 'pending'], array_column($run['items'], 'status'));
+    do_action('site_mcp_updates_work');
+    do_action('site_mcp_updates_work');
+    $run = tool('updates_status')['last_run'];
+    assert_same(['done', 'done', 'started', 'pending', 'pending'], array_column($run['steps'], 'status'), 'Then the key pages are fingerprinted, one at a time');
+    assert_same(1, count($run['fingerprint']['pages']));
+    for ($i = 0; $i < 20 && array_column(tool('updates_status')['last_run']['steps'], 'status', 'step')['fingerprint'] !== 'done'; $i++) {
+        do_action('site_mcp_updates_work');
+    }
+    assert_same(array_keys(Site_MCP_Fingerprint::pages()), array_keys(tool('updates_status')['last_run']['fingerprint']['pages']), 'Each page once');
     do_action('site_mcp_updates_work');
     $first = tool('updates_status')['last_run']['items'][0];
     assert_same('would_update', $first['status']);
@@ -178,7 +187,7 @@ test('the run carries itself on to the end with requests to itself', function ()
     remove_filter('site_mcp_updates_chunk_seconds', '__return_zero');
     $id = tool('updates_status')['last_run']['id'];
 
-    for ($i = 0; $i < 60 && ($run = tool('updates_status')['last_run'])['status'] === 'running'; $i++) {
+    for ($i = 0; $i < 240 && ($run = tool('updates_status')['last_run'])['status'] === 'running'; $i++) {
         usleep(250000);
     }
     assert_same('done', $run['status'], 'Finished without anyone waking it up: ' . wp_json_encode($run['steps']));
@@ -200,10 +209,12 @@ test('nightly backups never push out other backups', function () {
     $other = array_values(array_filter(tool('backups_list')['backups'], fn ($b) => $b['reason'] === 'Before a big change'));
     assert_same(1, count($other));
     hold_continues();
+    add_filter('site_mcp_fingerprint_pages', $home_only = fn () => ['/' => 'the home page']); // Six runs: keep them quick.
     for ($i = 0; $i < 6; $i++) {
         do_action('site_mcp_updates_nightly', time());
         sleep(1); // Backups are named by the second.
     }
+    remove_filter('site_mcp_fingerprint_pages', $home_only);
     release_continues();
 
     $backups = tool('backups_list')['backups'];
@@ -223,8 +234,52 @@ test('if the backup fails, the run stops there and says so', function () {
 
     $run = tool('updates_status')['last_run'];
     assert_same('failed', $run['status']);
-    assert_same(['failed', 'skipped', 'skipped', 'done'], array_column($run['steps'], 'status'), 'The list is never made, but the run is still reported');
+    assert_same(['failed', 'skipped', 'skipped', 'skipped', 'done'], array_column($run['steps'], 'status'), 'The list is never made, but the run is still reported');
     assert_same([], $run['items']);
     assert_contains('nothing was updated', $run['message']);
     assert_same('error', array_slice(run_log(), -1)[0]['status']);
+});
+
+test('a dry run records a baseline of the key pages and reports what the layout check would flag', function () {
+    publish_plugin('fixture-shortcode', '1.0', "add_shortcode('fixture_signup', fn () => '<p>Join our newsletter.</p>');");
+    install_plugin('fixture-shortcode', '1.0');
+    publish_plugin('fixture-shortcode', '1.1', "add_shortcode('fixture_signup', fn () => '<p>Join our newsletter.</p>');");
+    $id = wp_insert_post(['post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Newsletter', 'post_content' => '<!-- wp:shortcode -->[fixture_signup id=3]<!-- /wp:shortcode -->']);
+    $page = wp_make_link_relative(get_permalink($id));
+    hold_continues();
+    add_filter('site_mcp_updates_chunk_seconds', '__return_zero');
+    do_action('site_mcp_updates_nightly', time());
+    for ($i = 0; $i < 40 && array_column(tool('updates_status')['last_run']['steps'], 'status', 'step')['fingerprint'] !== 'done'; $i++) {
+        do_action('site_mcp_updates_work');
+    }
+
+    $run = tool('updates_status')['last_run'];
+    assert_same(['backup', 'plan', 'fingerprint', 'items', 'report'], array_column($run['steps'], 'step'), 'The pages are fingerprinted before any item');
+    assert_same(['done', 'done', 'done', 'pending', 'pending'], array_column($run['steps'], 'status'));
+    $baseline = $run['fingerprint'];
+    assert_same(array_keys(Site_MCP_Fingerprint::pages()), array_keys($baseline['pages']), 'Every key page is in the baseline');
+    assert_same('checked after every change', $baseline['pages']['/']['why'], 'Each page says why it is a key page');
+    assert_same(200, $baseline['pages'][$page]['status']);
+    assert_same([], $baseline['pages'][$page]['unrendered']);
+    assert_true(isset($baseline['taken']), 'The baseline says when it was taken');
+
+    // Something on the site breaks while the run goes on: the dry run says what the check would flag.
+    deactivate_plugins('fixture-shortcode/fixture-shortcode.php');
+    for ($i = 0; $i < 20 && tool('updates_status')['last_run']['status'] === 'running'; $i++) {
+        do_action('site_mcp_updates_work');
+    }
+    remove_filter('site_mcp_updates_chunk_seconds', '__return_zero');
+    release_continues();
+
+    $run = tool('updates_status')['last_run'];
+    assert_same('done', $run['status']);
+    $items = array_column($run['items'], null, 'item');
+    $item = $items['fixture-shortcode/fixture-shortcode.php'];
+    assert_same('would_update', $item['status'], 'Nothing is rolled back in a dry run');
+    assert_same(["$page unrendered"], array_map(fn ($d) => "{$d['page']} {$d['signal']}", $item['check']));
+    assert_same(['[fixture_signup id=3]'], $item['check'][0]['after']);
+    assert_contains('The layout check would flag', $item['message']);
+    assert_contains('[fixture_signup id=3]', $item['message']);
+    assert_contains('layout check would have flagged', $run['message']);
+    assert_contains($item['message'], array_column(run_log(), 'message'));
 });

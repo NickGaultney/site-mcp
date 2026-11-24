@@ -200,10 +200,11 @@ class Site_MCP_Updates
     private static function steps()
     {
         return [
-            'backup' => ['run' => [__CLASS__, 'step_backup'], 'needed' => true],
-            'plan'   => ['run' => [__CLASS__, 'step_plan'], 'needed' => true],
-            'items'  => ['run' => [__CLASS__, 'step_items'], 'chunked' => true],
-            'report' => ['run' => [__CLASS__, 'step_report']],
+            'backup'      => ['run' => [__CLASS__, 'step_backup'], 'needed' => true],
+            'plan'        => ['run' => [__CLASS__, 'step_plan'], 'needed' => true],
+            'fingerprint' => ['run' => [__CLASS__, 'step_fingerprint'], 'needed' => true, 'chunked' => true],
+            'items'       => ['run' => [__CLASS__, 'step_items'], 'chunked' => true],
+            'report'      => ['run' => [__CLASS__, 'step_report']],
         ];
     }
 
@@ -350,6 +351,37 @@ class Site_MCP_Updates
         return $message;
     }
 
+    /**
+     * The baseline for the layout check: a fingerprint of each key page, one
+     * page per call, kept in $run['fingerprint'] (see Site_MCP_Fingerprint).
+     * A page whose fetch was cut off ATTEMPTS times is recorded as not
+     * answering.
+     */
+    private static function step_fingerprint(array &$run)
+    {
+        if (!isset($run['fingerprint'])) {
+            $run['fingerprint'] = ['taken' => time(), 'pages' => [], 'todo' => Site_MCP_Fingerprint::pages(), 'tries' => [], 'assets' => []];
+            return null;
+        }
+        $fingerprint = &$run['fingerprint'];
+        foreach ($fingerprint['todo'] as $path => $why) {
+            $fingerprint['tries'][$path] = ($fingerprint['tries'][$path] ?? 0) + 1;
+            if ($fingerprint['tries'][$path] > self::ATTEMPTS) {
+                $fingerprint['pages'][$path] = ['why' => $why, 'status' => 0];
+            } else {
+                self::save($run); // So a request that dies here counts as an attempt.
+                $fingerprint['pages'][$path] = ['why' => $why] + Site_MCP_Fingerprint::take($path, $fingerprint['assets']);
+            }
+            unset($fingerprint['todo'][$path]);
+            return null;
+        }
+        unset($fingerprint['todo'], $fingerprint['tries'], $fingerprint['assets']);
+        $count = count($fingerprint['pages']);
+        $message = sprintf(_n('Fingerprinted %d key page for the layout check.', 'Fingerprinted %d key pages for the layout check.', $count), $count);
+        self::log($run, ['step' => 'fingerprint'], 'ok', $message);
+        return $message;
+    }
+
     /** One item per call. */
     private static function step_items(array &$run)
     {
@@ -380,21 +412,33 @@ class Site_MCP_Updates
         return $count ? sprintf(_n('Went through %d item.', 'Went through %d items.', $count), $count) : 'Nothing to update.';
     }
 
-    /** Does one item. Returns [status, message]. A dry run only says what it would do. */
-    private static function process(array $run, array $item)
+    /**
+     * Does one item. Returns [status, message]. A dry run only says what it
+     * would do, and runs the layout check, so it shows what the check would
+     * flag (with nothing changed, a false alarm) before updates are made for real.
+     * The differences found are kept in $item['check'].
+     */
+    private static function process(array $run, array &$item)
     {
         $change = $item['from'] !== '' ? "from {$item['from']} to {$item['to']}" : "to {$item['to']}";
-        return ['would_update', "Would update {$item['name']} $change."];
+        if (!isset($run['fingerprint']['pages'])) {
+            return ['would_update', "Would update {$item['name']} $change."]; // A run started before the layout check existed.
+        }
+        $item['check'] = Site_MCP_Fingerprint::check($run['fingerprint']);
+        $check = $item['check'] ? ' The layout check would flag: ' . implode(' ', array_column($item['check'], 'message')) : ' The layout check passes.';
+        return ['would_update', "Would update {$item['name']} $change.$check"];
     }
 
     private static function step_report(array &$run)
     {
         $count = count(array_filter($run['items'], fn ($item) => $item['status'] === 'would_update'));
+        $flagged = count(array_filter($run['items'], fn ($item) => !empty($item['check'])));
         $seconds = round(microtime(true) - $run['started']);
         if (!empty($run['failed'])) {
             $message = $run['failed'];
         } elseif ($run['dry_run']) {
-            $message = 'Dry run finished in ' . $seconds . ' s: ' . sprintf(_n('%d update', '%d updates', $count), $count) . ' would be made' . ($run['skipped'] ? ', ' . count($run['skipped']) . ' left out' : '') . '. Nothing was changed.';
+            $message = 'Dry run finished in ' . $seconds . ' s: ' . sprintf(_n('%d update', '%d updates', $count), $count) . ' would be made' . ($run['skipped'] ? ', ' . count($run['skipped']) . ' left out' : '') . '. Nothing was changed.'
+                . ($flagged ? ' ' . sprintf(_n('The layout check would have flagged %d of them; see its message.', 'The layout check would have flagged %d of them; see their messages.', $flagged), $flagged) : '');
         } else {
             $message = "Update run finished in $seconds s.";
         }
@@ -630,7 +674,7 @@ class Site_MCP_Updates
             $steps[] = ['step' => $key, 'status' => $step['status']] + $times($step) + (isset($step['message']) ? ['message' => $step['message']] : []);
         }
         $items = array_map(function ($item) use ($times) {
-            return array_intersect_key($item, array_flip(['kind', 'item', 'name', 'from', 'to', 'status', 'message'])) + $times($item);
+            return array_intersect_key($item, array_flip(['kind', 'item', 'name', 'from', 'to', 'status', 'message', 'check'])) + $times($item);
         }, $run['items']);
         $skipped = array_map(function ($item) {
             return array_intersect_key($item, array_flip(['kind', 'item', 'name', 'from', 'to', 'reason']));
@@ -645,6 +689,7 @@ class Site_MCP_Updates
             'backup'  => $run['backup'] ?? null,
         ]) + [
             'steps'   => $steps,
+            'fingerprint' => isset($run['fingerprint']['taken']) ? ['taken' => wp_date('Y-m-d H:i:s', $run['fingerprint']['taken']), 'pages' => $run['fingerprint']['pages']] : null,
             'items'   => $items,
             'skipped' => $skipped,
         ];
