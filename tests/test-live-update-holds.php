@@ -119,7 +119,7 @@ test('an update whose undo leaves the site broken is reported as a failed rollba
     assert_same('rollback_failed', $problems['fixture-sticky/fixture-sticky.php']['kind'] ?? null, wp_json_encode($site['problems']));
     $reported = array_column($site['report']['run']['items'], null, 'item')['fixture-sticky/fixture-sticky.php'];
     assert_same([['page' => $page, 'signal' => 'unrendered', 'message' => "$page shows unrendered shortcodes or blocks: [sticky_signup]"]], $reported['check'], 'Each finding as {page, signal, message}');
-    assert_same($reported['check'], $problems['fixture-sticky/fixture-sticky.php']['check']);
+    assert_same($reported['check'], $problems['fixture-sticky/fixture-sticky.php']['findings'], 'The problem keeps them too');
     $held = array_column($site['report']['held'], null, 'item')['fixture-sticky/fixture-sticky.php'] ?? null;
     assert_same(['plugin', 'Fixture Sticky', '2.0', 1], [$held['kind'], $held['name'], $held['version'], $held['attempts']], wp_json_encode($site['report']['held']));
     assert_true(strtotime($held['since']) > time() - HOUR_IN_SECONDS, 'Held since a moment ago');
