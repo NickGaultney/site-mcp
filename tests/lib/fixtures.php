@@ -110,3 +110,35 @@ function publish_core($version)
     }
     return null;
 }
+
+/**
+ * Installs and turns on the current release of a real plugin from WordPress.org, e.g.
+ * install_wordpress_org_plugin('wordpress-seo', 'wp-seo.php') for Yoast SEO. Each zip is
+ * downloaded once a day into ~/.cache/site-mcp-tests/wordpress-org/ and shared by every worktree.
+ */
+function install_wordpress_org_plugin($slug, $main_file)
+{
+    $dir = dirname(SITE_MCP_TESTS_UPDATES, 2) . '/wordpress-org';
+    wp_mkdir_p($dir);
+    $zip_path = "$dir/$slug.zip";
+    if (!is_file($zip_path) || filemtime($zip_path) < time() - DAY_IN_SECONDS) {
+        require_once ABSPATH . 'wp-admin/includes/file.php';
+        $tmp = download_url("https://downloads.wordpress.org/plugin/$slug.latest-stable.zip", 120);
+        if (is_wp_error($tmp)) {
+            fail("Couldn't download $slug from WordPress.org: " . $tmp->get_error_message());
+        }
+        rename($tmp, $zip_path); // Atomic, so another worktree never reads half a zip.
+    }
+    $zip = new ZipArchive();
+    if ($zip->open($zip_path) !== true) {
+        unlink($zip_path);
+        fail("The downloaded $slug zip is damaged; run the test again.");
+    }
+    $zip->extractTo(WP_PLUGIN_DIR);
+    $zip->close();
+    wp_clean_plugins_cache();
+    $result = activate_plugin("$slug/$main_file");
+    if (is_wp_error($result)) {
+        fail("Couldn't activate $slug: " . $result->get_error_message());
+    }
+}

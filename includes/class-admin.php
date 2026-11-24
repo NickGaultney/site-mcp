@@ -30,8 +30,10 @@ class Site_MCP_Admin
         add_action('admin_post_site_mcp_alert_email', [__CLASS__, 'alert_email']);
         add_action('admin_post_site_mcp_fluent_cart', [__CLASS__, 'fluent_cart']);
         add_action('admin_post_site_mcp_share', [__CLASS__, 'share']);
+        add_action('admin_post_site_mcp_hub', [__CLASS__, 'hub']);
         add_action('admin_post_site_mcp_builtins', [__CLASS__, 'builtins']);
         add_action('admin_post_site_mcp_ai_crawlers', [__CLASS__, 'ai_crawlers']);
+        add_action('admin_post_site_mcp_llms', [__CLASS__, 'llms']);
         add_action('admin_notices', [__CLASS__, 'quiet_notices'], 1);
     }
 
@@ -312,6 +314,17 @@ class Site_MCP_Admin
         exit;
     }
 
+    /** Check now on the hub card: registers the site, or asks the hub whether it's approved yet. */
+    public static function hub()
+    {
+        self::guard('site_mcp_hub');
+        $status = Site_MCP_Hub::sync();
+        $said = ['connected' => 'Connected to the hub.', 'pending' => 'Registered with the hub. Waiting for approval from Site MCP\'s maintainer.'];
+        self::notice($status['error'] ? 'error' : 'ok', $status['error'] ?: $said[$status['state']]);
+        wp_safe_redirect(admin_url('options-general.php?page=' . self::PAGE . '#smcp-hub'));
+        exit;
+    }
+
     public static function builtins()
     {
         self::guard('site_mcp_builtins');
@@ -404,6 +417,72 @@ class Site_MCP_Admin
         <?php
     }
 
+    /** The llms.txt card: the intro, and the pages listed (automatically, or ticked by hand). */
+    public static function llms()
+    {
+        self::guard('site_mcp_llms');
+        $changes = [
+            'intro' => wp_unslash($_POST['intro'] ?? ''),
+            'pages' => empty($_POST['auto']) ? array_map('intval', (array) ($_POST['pages'] ?? [])) : 'auto',
+        ];
+        try {
+            Site_MCP_Llms::save($changes);
+            Site_MCP_Log::add('llms_txt_update', $changes + ['from' => 'Settings → Site MCP'], 'ok', 'Updated /llms.txt.');
+            self::notice('ok', 'Saved. /llms.txt shows the change now.');
+        } catch (Site_MCP_Error $e) {
+            self::notice('error', $e->getMessage());
+        }
+        wp_safe_redirect(admin_url('options-general.php?page=' . self::PAGE . '#smcp-llms'));
+        exit;
+    }
+
+    private static function llms_card($form)
+    {
+        if (!current_user_can('manage_options')) {
+            return;
+        }
+        $settings = Site_MCP_Llms::settings();
+        $auto = !is_array($settings['pages']);
+        $listed = array_map(fn ($page) => $page->ID, Site_MCP_Llms::pages());
+        $pages = array_filter(get_pages(['sort_column' => 'menu_order,post_title', 'number' => 300]), fn ($page) => $page->post_password === '');
+        $url = Site_MCP_Llms::url();
+        ?>
+        <form method="post" action="<?php echo $form; ?>" class="smcp-card smcp-llms" id="smcp-llms">
+            <?php wp_nonce_field('site_mcp_llms'); ?>
+            <input type="hidden" name="action" value="site_mcp_llms">
+            <div class="smcp-card__head smcp-card__head--row">
+                <div>
+                    <h2>Guide for AI assistants</h2>
+                    <p>ChatGPT, Claude, Perplexity and other assistants read <a href="<?php echo esc_url($url); ?>" target="_blank" rel="noopener"><?php echo esc_html($url); ?></a> to learn what this site is about. It's built from the site's name and tagline, its pages, shop categories and store address, and keeps itself up to date.</p>
+                </div>
+                <button class="smcp-btn smcp-btn--primary">Save</button>
+            </div>
+            <div class="smcp-field">
+                <label for="smcp-llms-intro">Introduction</label>
+                <p>What should an assistant know about the business? Start with a sentence or two that sums it up, then a blank line and any detail: what you sell, where, delivery, who it's for. Leave empty to use the tagline.</p>
+                <textarea id="smcp-llms-intro" name="intro" rows="4" placeholder="<?php echo esc_attr(get_bloginfo('description')); ?>"><?php echo esc_textarea($settings['intro']); ?></textarea>
+            </div>
+            <div class="smcp-toggles">
+                <label class="smcp-toggle">
+                    <input type="checkbox" name="auto" value="1" <?php checked($auto); ?>>
+                    <span class="smcp-switch" aria-hidden="true"></span>
+                    <span class="smcp-toggle__text">
+                        <strong>Choose the pages automatically</strong>
+                        <span>Lists the top-level pages, leaving out cart, checkout and account pages, and adds new ones as they're published. Turn off to tick the pages yourself. The shop and its categories are always listed.</span>
+                    </span>
+                </label>
+            </div>
+            <?php if ($pages) : ?>
+                <ul class="smcp-llms__pages">
+                    <?php foreach ($pages as $page) : ?>
+                        <li><label><input type="checkbox" name="pages[]" value="<?php echo (int) $page->ID; ?>" <?php checked(in_array($page->ID, $listed, true)); ?>> <?php echo esc_html(($page->post_parent ? get_the_title($page->post_parent) . ' › ' : '') . ($page->post_title !== '' ? $page->post_title : '(no title)')); ?></label></li>
+                    <?php endforeach; ?>
+                </ul>
+            <?php endif; ?>
+        </form>
+        <?php
+    }
+
     private static function share_card($form)
     {
         if (!current_user_can('manage_options')) {
@@ -432,6 +511,42 @@ class Site_MCP_Admin
                     </span>
                 </label>
             </div>
+        </form>
+        <?php
+    }
+
+    private static function hub_card($form)
+    {
+        if (!current_user_can('manage_options')) {
+            return;
+        }
+        $status = Site_MCP_Hub::status();
+        $pill = [
+            'connected'    => ['ok', 'Connected'],
+            'pending'      => ['wait', 'Waiting for approval'],
+            'unreachable'  => ['bad', "Can't reach the hub"],
+            'unregistered' => ['wait', 'Not registered yet'],
+        ][$status['state']];
+        $id = $status['site_id'] !== '' ? ' as ' . $status['site_id'] : '';
+        $line = [
+            'connected'    => 'Registered with ' . $status['url'] . $id . ' and approved. Last checked ' . self::ago($status['reached']) . '.',
+            'pending'      => 'Registered with ' . $status['url'] . $id . '. Waiting for Site MCP\'s maintainer to approve it. Last checked ' . self::ago($status['reached']) . '.',
+            'unreachable'  => 'Last tried ' . self::ago($status['tried']) . ($status['reached'] ? ', last reached ' . self::ago($status['reached']) : '') . ($id ? ', registered' . $id : '') . '. Site MCP tries again every hour; meanwhile the site works on its own, using its own scheduled tasks and email.',
+            'unregistered' => 'The site registers itself with ' . $status['url'] . ' within the hour, or straight away with Check now.',
+        ][$status['state']];
+        ?>
+        <form method="post" action="<?php echo $form; ?>" class="smcp-card" id="smcp-hub">
+            <?php wp_nonce_field('site_mcp_hub'); ?>
+            <input type="hidden" name="action" value="site_mcp_hub">
+            <div class="smcp-card__head smcp-card__head--row">
+                <div>
+                    <h2>Hub connection <span class="smcp-pill smcp-pill--<?php echo esc_attr($pill[0]); ?>"><span class="smcp-dot"></span><?php echo esc_html($pill[1]); ?></span></h2>
+                    <p>Site MCP's maintainer runs a hub that keeps an eye on every site: it wakes the site for scheduled work, receives a short report after each nightly run, and emails the maintainer when something needs attention. Reports never include customer data, passwords or keys. This is separate from sharing improvements.</p>
+                </div>
+                <button class="smcp-btn smcp-btn--ghost">Check now</button>
+            </div>
+            <p class="smcp-hint"><?php echo esc_html($line); ?></p>
+            <?php if ($status['error']) : ?><div class="smcp-alert smcp-alert--error"><?php echo esc_html($status['error']); ?></div><?php endif; ?>
         </form>
         <?php
     }
@@ -978,8 +1093,10 @@ class Site_MCP_Admin
             <?php self::backups_card($form); ?>
             <?php self::health_card($form); ?>
             <?php self::builtins_card($form); ?>
+            <?php self::hub_card($form); ?>
             <?php self::share_card($form); ?>
             <?php self::ai_crawlers_card($form); ?>
+            <?php self::llms_card($form); ?>
 
             <div class="smcp-grid">
                 <?php self::features_card($form); ?>

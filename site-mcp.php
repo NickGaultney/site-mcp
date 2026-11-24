@@ -23,12 +23,15 @@ require SITE_MCP_DIR . 'class-code.php';
 require SITE_MCP_DIR . 'class-backup.php';
 require SITE_MCP_DIR . 'class-health.php';
 require SITE_MCP_DIR . 'class-share.php';
+require SITE_MCP_DIR . 'class-hub.php';
 require SITE_MCP_DIR . 'class-media-folders.php';
 require SITE_MCP_DIR . 'class-analytics.php';
 require SITE_MCP_DIR . 'class-takeover.php';
+require SITE_MCP_DIR . 'class-seo.php';
 require SITE_MCP_DIR . 'class-robots.php';
 require SITE_MCP_DIR . 'class-audit.php';
 require SITE_MCP_DIR . 'class-site-check.php';
+require SITE_MCP_DIR . 'class-llms.php';
 require SITE_MCP_DIR . 'class-updates.php';
 require_once SITE_MCP_DIR . 'class-preview.php'; // The must-use preview loader may have loaded it already.
 require SITE_MCP_DIR . 'class-server.php';
@@ -42,7 +45,9 @@ foreach (glob(SITE_MCP_DIR . 'audits/*.php') as $file) {
 }
 
 register_activation_hook(__FILE__, ['Site_MCP_Log', 'install']);
+register_activation_hook(__FILE__, ['Site_MCP_Hub', 'activate']);
 register_deactivation_hook(__FILE__, ['Site_MCP_Health', 'deactivate']);
+register_deactivation_hook(__FILE__, ['Site_MCP_Hub', 'deactivate']);
 register_deactivation_hook(__FILE__, ['Site_MCP_Updates', 'deactivate']);
 
 // Updates come from the GitHub repository's releases. Skipped when WordPress can't
@@ -65,11 +70,14 @@ add_action('plugins_loaded', function () {
     Site_MCP_Log::maybe_upgrade();
     Site_MCP_Code::maybe_upgrade();
     Site_MCP_Health::boot();
+    Site_MCP_Hub::boot();
     Site_MCP_Media_Folders::boot();
     Site_MCP_Analytics::boot();
     Site_MCP_Takeover::boot();
+    Site_MCP_Seo::boot();
     Site_MCP_Robots::boot();
     Site_MCP_Site_Check::boot();
+    Site_MCP_Llms::boot();
     Site_MCP_Updates::boot();
     Site_MCP_Server::boot();
     Site_MCP_OAuth::boot();
