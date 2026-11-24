@@ -18,15 +18,21 @@ defined('ABSPATH') || exit;
  * SITE_MCP_UPDATES_LIVE in wp-config.php), every run is a dry run: it backs
  * up and reports what it would update, but changes nothing.
  *
- * A live run updates plugins one at a time, and undoes only the one that
- * breaks the site: it copies the plugin's folder aside, updates it with
- * WordPress's upgrader, runs the layout check, and if that fails puts the
- * folder back, switches the plugin on again if it was on, and checks again.
- * WordPress's own copy of the old version is deleted when its request ends,
- * so the run keeps its own (beside the backups), which also lets a worker
- * that died part-way put things back in a later request. Files are all it
- * can undo: an update that changed the database is reported as "rolled back,
- * database may have changed", and the run's backup has the database as it was.
+ * A live run updates WordPress itself (major versions too), then plugins,
+ * themes and translations, one at a time, and undoes only the one that breaks
+ * the site: it copies the item's files aside, updates it with WordPress's
+ * upgrader, runs the layout check, and if that fails puts the files back,
+ * switches on again what the update switched off, and checks again.
+ * WordPress's own copy of the old version is deleted when its request ends
+ * (and it keeps none of itself or of translations), so the run keeps its own
+ * (beside the backups), which also lets a worker that died part-way put
+ * things back in a later request. Files are all it can undo: an update that
+ * changed the database (WordPress's own database upgrade, for one) is
+ * reported as "rolled back, database may have changed", and the run's backup
+ * has the database as it was.
+ *
+ * While a live run makes the updates, WordPress's own auto-updates are off
+ * for everything it manages, so nothing is updated unchecked.
  *
  * An item that fails is held: tried again in the next runs, HOLD_TRIES runs in
  * all, then left alone until the hold is cleared.
@@ -74,6 +80,14 @@ class Site_MCP_Updates
         add_action('site_mcp_tick', [__CLASS__, 'work']);
         add_filter('site_mcp_tick_running', fn ($running) => $running || (self::run()['status'] ?? '') === 'running');
         add_action('rest_api_init', [__CLASS__, 'routes']);
+        // While the run makes the updates, WordPress's own auto-updates would make them unchecked.
+        foreach (['core', 'plugin', 'theme', 'translation'] as $type) {
+            add_filter("auto_update_$type", fn ($update, $item = null) => self::makes_updates() && self::manages($type, $item) ? false : $update, PHP_INT_MAX, 2);
+        }
+        // wp-admin installs translations straight after a plugin, theme or core update; the run does them as items of their own.
+        add_filter('async_update_translation', fn ($update) => self::makes_updates() ? false : $update, PHP_INT_MAX);
+        // "WordPress X is out, please update": the run updates it.
+        add_filter('send_core_update_notification_email', fn ($notify) => self::makes_updates() ? false : $notify, PHP_INT_MAX);
         self::schedule();
     }
 
@@ -111,6 +125,35 @@ class Site_MCP_Updates
             return !SITE_MCP_UPDATES_LIVE;
         }
         return empty(self::settings()['live']);
+    }
+
+    /**
+     * Whether the runner is on. Only the maintainer can turn it off, with
+     * SITE_MCP_AUTO_UPDATES set to false in wp-config.php.
+     */
+    public static function enabled()
+    {
+        return !defined('SITE_MCP_AUTO_UPDATES') || SITE_MCP_AUTO_UPDATES;
+    }
+
+    /**
+     * Whether the run makes the site's updates: it's on and live. WordPress's
+     * own auto-updates are off for what it manages then, and come back when
+     * it's turned off or is only a dry run (which changes nothing).
+     */
+    public static function makes_updates()
+    {
+        return self::enabled() && !self::dry_run();
+    }
+
+    /**
+     * Whether the run updates an item WordPress's auto-updater is asking
+     * about ($item is its update offer): everything but Site MCP, which
+     * updates itself from its own releases.
+     */
+    private static function manages($type, $item)
+    {
+        return !($type === 'plugin' && dirname((string) ($item->plugin ?? '')) === dirname(plugin_basename(SITE_MCP_FILE)));
     }
 
     /** Settings: the run's time of day, this site's offset in minutes, and whether live mode is on. */
@@ -498,22 +541,47 @@ class Site_MCP_Updates
 
     /* ---------- Live updates, with undo for one item ---------- */
 
-    /**
-     * Updates one plugin: copies its folder aside, updates it, checks the
-     * site, and puts it back if the check fails. $item['undo'] keeps what's
-     * needed to put it back, including from a later request if this one
-     * dies: the copy, whether the plugin was on, the database as it was, and
-     * how far it got (phase: copy, update, check, undo).
-     */
     private static function update_plugin(array &$run, array &$item)
     {
-        $file = $item['item'];
-        $change = "{$item['name']} from {$item['from']} to {$item['to']}";
+        return self::update($run, $item, fn () => self::upgrade_plugin($item['item']));
+    }
+
+    private static function update_theme(array &$run, array &$item)
+    {
+        return self::update($run, $item, fn () => self::upgrade_theme($item['item']));
+    }
+
+    private static function update_core(array &$run, array &$item)
+    {
+        if (isset($item['undo']) && $item['undo']['phase'] !== 'copy') {
+            self::upgrader_includes();
+            WP_Upgrader::release_lock('core_updater'); // Left by the request that died part-way through the update, which would refuse to start again for 15 minutes.
+        }
+        return self::update($run, $item, fn () => self::upgrade_core($item['to']));
+    }
+
+    private static function update_translation(array &$run, array &$item)
+    {
+        return self::update($run, $item, fn () => self::upgrade_translation($item['item']));
+    }
+
+    /**
+     * Updates one item: copies its files aside, updates it with $upgrade
+     * (which returns null, or why it couldn't), checks the site, and puts the
+     * files back if the check fails. $item['undo'] keeps what's needed to put
+     * it back, including from a later request if this one dies: the copy,
+     * what was switched on, the database as it was, and how far it got
+     * (phase: copy, update, check, undo).
+     */
+    private static function update(array &$run, array &$item, callable $upgrade)
+    {
+        $change = $item['name'] . ($item['from'] !== '' ? " from {$item['from']}" : '') . " to {$item['to']}";
+        $was = $item['from'] !== '' ? $item['from'] : 'what it was';
         if (isset($item['undo']) && $item['undo']['phase'] !== 'copy') {
             self::put_back($item); // A request died part-way through this item: start again from the copy.
         }
         if (!isset($item['undo'])) {
-            $item['undo'] = ['phase' => 'copy', 'active' => is_plugin_active($file), 'copy' => self::undo_dir($run) . '/' . md5($file)];
+            $item['undo'] = ['phase' => 'copy', 'copy' => self::undo_dir($run) . '/' . md5("{$item['kind']}/{$item['item']}"), 'paths' => self::undo_paths($item)] + self::switched_on($item);
         }
         if ($item['undo']['phase'] === 'copy') {
             self::save($run);
@@ -523,7 +591,7 @@ class Site_MCP_Updates
             self::save($run);
         }
 
-        $error = self::upgrade_plugin($file);
+        $error = $upgrade();
         if ($error !== null) {
             return self::recover($run, $item, "Couldn't update $change: $error");
         }
@@ -542,16 +610,36 @@ class Site_MCP_Updates
         try {
             self::put_back($item);
         } catch (Throwable $e) {
-            return ['rollback_failed', "$broke, and putting {$item['from']} back failed: " . self::scrub($e->getMessage()) . ' ' . self::restore_hint($run)];
+            return ['rollback_failed', "$broke, and putting $was back failed: " . self::scrub($e->getMessage()) . ' ' . self::restore_hint($run)];
         }
         $item['recheck'] = self::layout_check($run);
+        $upgraded = $item['kind'] === 'core' ? self::database_upgraded($item) : null;
         if ($item['recheck']) {
-            return ['rollback_failed', "$broke. It was put back to {$item['from']}, but the site still fails the layout check, so it may still be broken." . ($database ? ' The update may also have changed the database (' . implode('; ', $database) . ').' : '') . ' ' . self::restore_hint($run)];
+            return ['rollback_failed', "$broke. It was put back to $was, but the site still fails the layout check, so it may still be broken." . ($upgraded ?? ($database ? ' The update may also have changed the database (' . implode('; ', $database) . ').' : '')) . ' ' . self::restore_hint($run)];
+        }
+        if ($upgraded) {
+            return ['rolled_back_db', "$broke, so its files were put back to $was.$upgraded " . self::restore_hint($run)];
         }
         if ($database) {
-            return ['rolled_back_db', "$broke, so it was put back to {$item['from']}. The update may have changed the database (" . implode('; ', $database) . "), which putting the files back doesn't undo. " . self::restore_hint($run)];
+            return ['rolled_back_db', "$broke, so it was put back to $was. The update may have changed the database (" . implode('; ', $database) . "), which putting the files back doesn't undo. " . self::restore_hint($run)];
         }
-        return ['rolled_back', "$broke, so it was put back to {$item['from']}."];
+        return ['rolled_back', "$broke, so it was put back to $was."];
+    }
+
+    /**
+     * After WordPress itself was put back: a sentence saying its database had
+     * already been upgraded for the new version, or null if it hadn't been.
+     * Old files can't undo that, so the site needs restoring from the backup.
+     */
+    private static function database_upgraded(array $item)
+    {
+        global $wpdb;
+        $now = (int) $wpdb->get_var($wpdb->prepare("SELECT option_value FROM $wpdb->options WHERE option_name = %s", 'db_version'));
+        $before = (int) ($item['undo']['db_version'] ?? $now);
+        if ($now === $before) {
+            return null;
+        }
+        return " But WordPress had already upgraded its database for {$item['to']} (database version $before to $now), which putting the old files back doesn't undo, so the site needs restoring.";
     }
 
     /**
@@ -564,16 +652,21 @@ class Site_MCP_Updates
         if ($run['dry_run'] || !isset($item['undo']) || $item['undo']['phase'] === 'copy') {
             return ['failed', $why . ($run['dry_run'] ? '' : ' Nothing was changed.')];
         }
+        $was = $item['from'] !== '' ? $item['from'] : 'what it was';
         try {
             self::put_back($item);
         } catch (Throwable $e) {
-            return ['rollback_failed', "$why Putting {$item['name']} {$item['from']} back failed: " . self::scrub($e->getMessage()) . ' ' . self::restore_hint($run)];
+            return ['rollback_failed', "$why Putting {$item['name']} $was back failed: " . self::scrub($e->getMessage()) . ' ' . self::restore_hint($run)];
         }
         $item['recheck'] = self::layout_check($run);
+        $upgraded = $item['kind'] === 'core' ? self::database_upgraded($item) : null;
         if ($item['recheck']) {
-            return ['rollback_failed', "$why It was put back to {$item['from']}, but the site still fails the layout check, so it may still be broken. " . self::restore_hint($run)];
+            return ['rollback_failed', "$why It was put back to $was, but the site still fails the layout check, so it may still be broken.$upgraded " . self::restore_hint($run)];
         }
-        return ['failed', "$why It was put back to {$item['from']}."];
+        if ($upgraded) {
+            return ['rolled_back_db', "$why Its files were put back to $was.$upgraded " . self::restore_hint($run)];
+        }
+        return ['failed', "$why It was put back to $was."];
     }
 
     private static function restore_hint(array $run)
@@ -587,10 +680,48 @@ class Site_MCP_Updates
         return Site_MCP_Backup::dir() . '/undo/' . $run['id'];
     }
 
-    /** A plugin's folder, or its one file for a plugin that is a single file. */
-    private static function plugin_path($file)
+    /**
+     * What an item's update can change, to copy aside: [[path, how, existed]],
+     * where how is "dir" (the folder and everything in it), "file", or
+     * "files" (the files in a folder, not its subfolders).
+     */
+    private static function undo_paths(array $item)
     {
-        return WP_PLUGIN_DIR . '/' . (dirname($file) === '.' ? $file : dirname($file));
+        $paths = [];
+        if ($item['kind'] === 'plugin') {
+            $paths[] = dirname($item['item']) === '.' ? [WP_PLUGIN_DIR . '/' . $item['item'], 'file'] : [WP_PLUGIN_DIR . '/' . dirname($item['item']), 'dir'];
+        } elseif ($item['kind'] === 'theme') {
+            $paths[] = [get_theme_root($item['item']) . '/' . $item['item'], 'dir'];
+        } elseif ($item['kind'] === 'core') {
+            // WordPress's own files: not wp-config.php, and not wp-content, which its update leaves alone.
+            $paths[] = [ABSPATH . 'wp-admin', 'dir'];
+            $paths[] = [ABSPATH . 'wp-includes', 'dir'];
+            foreach (array_merge(glob(ABSPATH . '*.php') ?: [], [ABSPATH . 'license.txt', ABSPATH . 'readme.html']) as $file) {
+                if (basename($file) !== 'wp-config.php' && is_file($file)) {
+                    $paths[] = [$file, 'file'];
+                }
+            }
+        } else {
+            $type = explode('/', $item['item'])[0];
+            $paths[] = $type === 'core' ? [WP_LANG_DIR, 'files'] : [WP_LANG_DIR . "/{$type}s", 'files'];
+        }
+        return array_map(fn ($path) => [untrailingslashit(wp_normalize_path($path[0])), $path[1], file_exists($path[0])], $paths);
+    }
+
+    /** What an item's update may switch off, to switch it on again when it's put back. */
+    private static function switched_on(array $item)
+    {
+        if ($item['kind'] === 'plugin') {
+            return ['active' => is_plugin_active($item['item'])];
+        }
+        if ($item['kind'] === 'theme') {
+            return ['stylesheet' => get_stylesheet()];
+        }
+        if ($item['kind'] === 'core') {
+            // Its update switches off plugins it isn't compatible with, and upgrades the database.
+            return ['plugins' => (array) get_option('active_plugins', []), 'db_version' => (int) get_option('db_version')];
+        }
+        return [];
     }
 
     /** WordPress's filesystem, writing directly. Throws if it would need FTP details. */
@@ -607,46 +738,126 @@ class Site_MCP_Updates
     private static function copy_aside(array $item)
     {
         $fs = self::filesystem();
-        $from = self::plugin_path($item['item']);
-        $to = $item['undo']['copy'];
-        if ($fs->exists($to)) {
-            $fs->delete($to, true); // Left from a copy that was cut off.
+        $base = $item['undo']['copy'];
+        if ($fs->exists($base)) {
+            $fs->delete($base, true); // Left from a copy that was cut off.
         }
-        if (!wp_mkdir_p($to)) {
-            throw new Site_MCP_Error("Couldn't make a folder for the copy of {$item['name']} in " . dirname($to) . '.');
+        if (!wp_mkdir_p($base)) {
+            throw new Site_MCP_Error("Couldn't make a folder for the copy of {$item['name']} in " . dirname($base) . '.');
         }
-        $result = is_dir($from) ? copy_dir($from, $to) : ($fs->copy($from, "$to/" . basename($from), true) ?: new WP_Error('copy', 'The file could not be copied.'));
-        if (is_wp_error($result)) {
-            throw new Site_MCP_Error("Couldn't copy {$item['name']} aside before updating it: " . $result->get_error_message());
+        foreach ($item['undo']['paths'] as $i => [$path, $how, $existed]) {
+            if (!$existed) {
+                continue;
+            }
+            if ($how === 'file') {
+                $result = $fs->copy($path, "$base/$i", true) ?: new WP_Error('copy', "$path could not be copied.");
+            } elseif (!wp_mkdir_p("$base/$i")) {
+                $result = new WP_Error('mkdir', "$base/$i could not be made.");
+            } else {
+                $result = copy_dir($path, "$base/$i", $how === 'files' ? self::subfolders($path) : []);
+            }
+            if (is_wp_error($result)) {
+                throw new Site_MCP_Error("Couldn't copy {$item['name']} aside before updating it: " . $result->get_error_message());
+            }
         }
     }
 
-    /** Puts the plugin's files back from the copy, and switches it back on if it was on. Throws if it can't. */
+    /** The names of a folder's subfolders. */
+    private static function subfolders($dir)
+    {
+        return array_values(array_filter(scandir($dir) ?: [], fn ($name) => $name !== '.' && $name !== '..' && is_dir("$dir/$name")));
+    }
+
+    /**
+     * Puts the item's files back from the copy, as they were (files the
+     * update added are removed), and switches back on what it was switched
+     * on. Throws if it can't.
+     */
     private static function put_back(array $item)
     {
         $fs = self::filesystem();
-        $file = $item['item'];
-        $copy = $item['undo']['copy'];
-        $target = self::plugin_path($file);
-        if (!is_dir($copy)) {
+        $base = $item['undo']['copy'];
+        if (!is_dir($base)) {
             throw new Site_MCP_Error('the copy set aside before the update is missing.');
         }
-        if (dirname($file) === '.') {
-            $result = $fs->copy("$copy/" . basename($file), $target, true) ?: new WP_Error('copy', 'the file could not be copied back.');
-        } else {
-            if ($fs->exists($target) && !$fs->delete($target, true)) {
-                throw new Site_MCP_Error("the updated files in $target could not be removed.");
+        foreach ($item['undo']['paths'] as $i => [$path, $how, $existed]) {
+            $copy = "$base/$i";
+            if (!$existed) {
+                if ($fs->exists($path) && !$fs->delete($path, true)) {
+                    throw new Site_MCP_Error("$path, which the update added, could not be removed.");
+                }
+                continue;
             }
-            $result = wp_mkdir_p($target) ? copy_dir($copy, $target) : new WP_Error('mkdir', "$target could not be made.");
-        }
-        if (is_wp_error($result)) {
-            throw new Site_MCP_Error($result->get_error_message());
-        }
-        wp_clean_plugins_cache(false);
-        if ($item['undo']['active'] && !is_plugin_active($file)) {
-            $result = activate_plugin($file, '', false, true);
+            if (!file_exists($copy)) {
+                throw new Site_MCP_Error('the copy set aside before the update is missing.');
+            }
+            if ($how === 'file') {
+                $result = $fs->copy($copy, $path, true) ?: new WP_Error('copy', "$path could not be copied back.");
+            } else {
+                // Copied over what's there, rather than deleted first, so the site isn't left without the folder.
+                $result = (is_dir($path) || wp_mkdir_p($path)) ? copy_dir($copy, $path) : new WP_Error('mkdir', "$path could not be made.");
+                if (!is_wp_error($result)) {
+                    self::prune($copy, $path, $how === 'dir');
+                }
+            }
             if (is_wp_error($result)) {
-                throw new Site_MCP_Error("the files are back, but it couldn't be switched on again: " . $result->get_error_message());
+                throw new Site_MCP_Error($result->get_error_message());
+            }
+        }
+        self::switch_back_on($item);
+    }
+
+    /** Removes what's in $dir but not in $copy: files, and with $deep folders too. */
+    private static function prune($copy, $dir, $deep)
+    {
+        $fs = self::filesystem();
+        foreach (scandir($dir) ?: [] as $name) {
+            if ($name === '.' || $name === '..') {
+                continue;
+            }
+            $path = "$dir/$name";
+            if (is_dir($path) && !is_link($path)) {
+                if (!$deep) {
+                    continue;
+                }
+                if (is_dir("$copy/$name")) {
+                    self::prune("$copy/$name", $path, true);
+                    continue;
+                }
+            } elseif (file_exists("$copy/$name") || is_link("$copy/$name")) {
+                continue;
+            }
+            if (!$fs->delete($path, true)) {
+                throw new Site_MCP_Error("$path, which the update added, could not be removed.");
+            }
+        }
+    }
+
+    /** After putting an item back: switches on again what its update switched off. */
+    private static function switch_back_on(array $item)
+    {
+        $undo = $item['undo'];
+        if ($item['kind'] === 'plugin') {
+            wp_clean_plugins_cache(false);
+            if ($undo['active'] && !is_plugin_active($item['item'])) {
+                $result = activate_plugin($item['item'], '', false, true);
+                if (is_wp_error($result)) {
+                    throw new Site_MCP_Error("the files are back, but it couldn't be switched on again: " . $result->get_error_message());
+                }
+            }
+        } elseif ($item['kind'] === 'theme') {
+            wp_clean_themes_cache(false);
+            if (get_stylesheet() !== $undo['stylesheet']) {
+                switch_theme($undo['stylesheet']); // Its update renamed the active theme's folder.
+            }
+        } elseif ($item['kind'] === 'core') {
+            wp_clean_plugins_cache(false);
+            $off = array_diff($undo['plugins'], (array) get_option('active_plugins', []));
+            foreach ($off as $file) {
+                $result = activate_plugin($file, '', false, true);
+                if (is_wp_error($result)) {
+                    throw new Site_MCP_Error("the files are back, but $file couldn't be switched on again: " . $result->get_error_message());
+                }
             }
         }
     }
@@ -665,54 +876,174 @@ class Site_MCP_Updates
     }
 
     /**
+     * Runs an upgrader without what wp-admin does straight after each update:
+     * installing translations (the run does those as items of their own) and
+     * asking WordPress.org about updates, which in WP-Cron also starts
+     * WordPress's own auto-updater. Anything it prints is dropped.
+     */
+    private static function quietly(callable $upgrade)
+    {
+        // [hook, callback, priority, arguments], as wp-admin adds them.
+        $after = [
+            ['upgrader_process_complete', ['Language_Pack_Upgrader', 'async_upgrade'], 20, 1],
+            ['upgrader_process_complete', 'wp_version_check', 10, 0],
+            ['upgrader_process_complete', 'wp_update_plugins', 10, 0],
+            ['upgrader_process_complete', 'wp_update_themes', 10, 0],
+            ['wp_maybe_auto_update', 'wp_maybe_auto_update', 10, 1],
+        ];
+        $removed = [];
+        foreach ($after as [$hook, $callback, $priority, $args]) {
+            $at = has_action($hook, $callback);
+            if ($at !== false) {
+                remove_action($hook, $callback, $at);
+                $removed[] = [$hook, $callback, $at, $args];
+            }
+        }
+        ob_start();
+        try {
+            return $upgrade();
+        } finally {
+            ob_end_clean();
+            foreach ($removed as [$hook, $callback, $priority, $args]) {
+                add_action($hook, $callback, $priority, $args);
+            }
+        }
+    }
+
+    private static function upgrader_includes()
+    {
+        require_once ABSPATH . 'wp-admin/includes/file.php';
+        require_once ABSPATH . 'wp-admin/includes/misc.php';
+        require_once ABSPATH . 'wp-admin/includes/plugin.php';
+        require_once ABSPATH . 'wp-admin/includes/theme.php';
+        require_once ABSPATH . 'wp-admin/includes/update.php';
+        require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
+    }
+
+    /**
+     * What an upgrader's skin and result say went wrong, or null if the
+     * update was made. $one is the upgrader's result for this one item.
+     */
+    private static function upgrade_error(WP_Ajax_Upgrader_Skin $skin, $one, $what)
+    {
+        if (is_wp_error($skin->result)) {
+            return $skin->result->get_error_code() === 'up_to_date' ? 'WordPress no longer offers the update.' : self::scrub($skin->result->get_error_message());
+        }
+        if ($skin->get_errors()->has_errors()) {
+            return self::scrub($skin->get_error_messages());
+        }
+        if (is_wp_error($one)) {
+            return $one->get_error_code() === 'up_to_date' ? 'WordPress no longer offers the update.' : self::scrub($one->get_error_message());
+        }
+        if ($one === true || $skin->result === 'up_to_date') {
+            return 'WordPress no longer offers the update.';
+        }
+        if (!$one) {
+            return "WordPress couldn't write $what.";
+        }
+        return null;
+    }
+
+    /**
      * Updates one plugin with WordPress's upgrader. Returns null when it's
      * done, or why it wasn't. bulk_upgrade() is what wp-admin uses: unlike
      * upgrade(), it leaves the plugin switched on outside WP-Cron.
      */
     private static function upgrade_plugin($file)
     {
-        require_once ABSPATH . 'wp-admin/includes/file.php';
-        require_once ABSPATH . 'wp-admin/includes/misc.php';
-        require_once ABSPATH . 'wp-admin/includes/plugin.php';
-        require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
+        self::upgrader_includes();
         if (!isset(get_site_transient('update_plugins')->response[$file])) {
             return 'WordPress no longer offers the update.';
         }
-        // wp-admin installs translations and asks WordPress.org about updates straight after each update; the run doesn't.
-        $after = [['Language_Pack_Upgrader', 'async_upgrade'], 'wp_version_check', 'wp_update_plugins', 'wp_update_themes'];
-        $removed = [];
-        foreach ($after as $callback) {
-            $priority = has_action('upgrader_process_complete', $callback);
-            if ($priority !== false) {
-                remove_action('upgrader_process_complete', $callback, $priority);
-                $removed[] = [$callback, $priority];
-            }
-        }
-        try {
-            $skin = new WP_Ajax_Upgrader_Skin();
-            $result = (new Plugin_Upgrader($skin))->bulk_upgrade([$file], ['clear_update_cache' => false]);
-        } finally {
-            foreach ($removed as [$callback, $priority]) {
-                add_action('upgrader_process_complete', $callback, $priority, 2);
-            }
-        }
-        $one = is_array($result) ? ($result[$file] ?? false) : $result;
-        if (is_wp_error($skin->result)) {
-            return self::scrub($skin->result->get_error_message());
-        }
-        if ($skin->get_errors()->has_errors()) {
-            return self::scrub($skin->get_error_messages());
-        }
-        if (is_wp_error($one)) {
-            return self::scrub($one->get_error_message());
-        }
-        if ($one === true || $skin->result === 'up_to_date') {
+        $skin = new WP_Ajax_Upgrader_Skin();
+        $result = self::quietly(fn () => (new Plugin_Upgrader($skin))->bulk_upgrade([$file], ['clear_update_cache' => false]));
+        return self::upgrade_error($skin, is_array($result) ? ($result[$file] ?? false) : $result, "the plugin's files");
+    }
+
+    private static function upgrade_theme($stylesheet)
+    {
+        self::upgrader_includes();
+        if (!isset(get_site_transient('update_themes')->response[$stylesheet])) {
             return 'WordPress no longer offers the update.';
         }
-        if (!$one) {
-            return "WordPress couldn't write the plugin's files.";
+        $skin = new WP_Ajax_Upgrader_Skin();
+        $result = self::quietly(fn () => (new Theme_Upgrader($skin))->bulk_upgrade([$stylesheet], ['clear_update_cache' => false]));
+        return self::upgrade_error($skin, is_array($result) ? ($result[$stylesheet] ?? false) : $result, "the theme's files");
+    }
+
+    /**
+     * Updates WordPress itself to $version, major versions included. Its
+     * upgrader can only undo a failed copy (and only within a version
+     * branch), so the run's own copy is what puts it back.
+     */
+    private static function upgrade_core($version)
+    {
+        self::upgrader_includes();
+        $offer = self::core_offer($version);
+        if (!$offer) {
+            // Asking again: WordPress forgets what it offered after some requests (its database upgrade, for one).
+            self::quietly(fn () => wp_version_check([], true));
+            $offer = self::core_offer($version);
+        }
+        if (!$offer) {
+            return 'WordPress no longer offers the update.';
+        }
+        $skin = new WP_Ajax_Upgrader_Skin();
+        $result = self::quietly(fn () => (new Core_Upgrader($skin))->upgrade($offer, ['attempt_rollback' => true, 'pre_check_md5' => false]));
+        return self::upgrade_error($skin, $result, "WordPress's files");
+    }
+
+    /** WordPress's offer of $version, or null. */
+    private static function core_offer($version)
+    {
+        foreach ((array) (get_site_transient('update_core')->updates ?? []) as $offer) {
+            if (($offer->response ?? '') === 'upgrade' && (string) $offer->current === (string) $version) {
+                return $offer;
+            }
         }
         return null;
+    }
+
+    private static function upgrade_translation($id)
+    {
+        self::upgrader_includes();
+        $update = self::translation_offer($id);
+        if (!$update) {
+            return 'WordPress no longer offers the update.';
+        }
+        $skin = new WP_Ajax_Upgrader_Skin();
+        $result = self::quietly(fn () => (new Language_Pack_Upgrader($skin))->bulk_upgrade([$update], ['clear_update_cache' => false]));
+        $error = self::upgrade_error($skin, is_array($result) ? ($result[0] ?? false) : $result, 'the translation files');
+        if ($error === null) {
+            self::installed_translation($update);
+        }
+        return $error;
+    }
+
+    /** WordPress's offer of translation $id (type/slug/language), or null. */
+    private static function translation_offer($id)
+    {
+        foreach (wp_get_translation_updates() as $update) {
+            if ("$update->type/$update->slug/$update->language" === $id) {
+                return $update;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Takes an installed translation off WordPress's list of updates. Unlike a
+     * plugin's version, nothing tells WordPress it's done until it next asks
+     * WordPress.org, so the next run would install it again.
+     */
+    private static function installed_translation($update)
+    {
+        $transient = ['core' => 'update_core', 'plugin' => 'update_plugins', 'theme' => 'update_themes'][$update->type];
+        $updates = get_site_transient($transient);
+        if (is_object($updates) && !empty($updates->translations)) {
+            $updates->translations = array_values(array_filter((array) $updates->translations, fn ($t) => !(((array) $t)['slug'] === $update->slug && ((array) $t)['language'] === $update->language)));
+            set_site_transient($transient, $updates);
+        }
     }
 
     /** Takes download addresses out of a message: premium plugins put licence keys in them. */
@@ -879,7 +1210,7 @@ class Site_MCP_Updates
         $time = fn ($t) => isset($t) ? gmdate('Y-m-d\TH:i:s\Z', (int) $t) : null;
         $pick = fn (array $list, array $keys) => array_map(fn ($item) => array_intersect_key($item, array_flip($keys)), $list);
         return [
-            'versions' => ['site_mcp' => SITE_MCP_VERSION, 'wordpress' => get_bloginfo('version'), 'php' => PHP_VERSION],
+            'versions' => ['site_mcp' => SITE_MCP_VERSION, 'wordpress' => self::wordpress_version(), 'php' => PHP_VERSION],
             'run'      => array_filter([
                 'id'       => $run['id'],
                 'trigger'  => $run['trigger'],
@@ -904,16 +1235,15 @@ class Site_MCP_Updates
      * that have an update: [item (its id), name, from, to, package (whether a
      * download is offered)]. Download addresses aren't kept: premium plugins
      * put licence keys in them. "apply" updates one item in a live run,
-     * callable(array &$run, array &$item): [status, message]; a kind without
-     * one is left out of live runs.
+     * callable(array &$run, array &$item): [status, message].
      */
     private static function kinds()
     {
         return [
-            'core'        => ['collect' => [__CLASS__, 'core_updates']],
+            'core'        => ['collect' => [__CLASS__, 'core_updates'], 'apply' => [__CLASS__, 'update_core']],
             'plugin'      => ['collect' => [__CLASS__, 'plugin_updates'], 'apply' => [__CLASS__, 'update_plugin']],
-            'theme'       => ['collect' => [__CLASS__, 'theme_updates']],
-            'translation' => ['collect' => [__CLASS__, 'translation_updates']],
+            'theme'       => ['collect' => [__CLASS__, 'theme_updates'], 'apply' => [__CLASS__, 'update_theme']],
+            'translation' => ['collect' => [__CLASS__, 'translation_updates'], 'apply' => [__CLASS__, 'update_translation']],
         ];
     }
 
@@ -938,10 +1268,17 @@ class Site_MCP_Updates
     {
         foreach ((array) (get_site_transient('update_core')->updates ?? []) as $offer) {
             if (($offer->response ?? '') === 'upgrade') {
-                return [['item' => 'wordpress', 'name' => 'WordPress', 'from' => get_bloginfo('version'), 'to' => (string) $offer->current, 'package' => !empty($offer->packages->full ?? $offer->download ?? '')]];
+                return [['item' => 'wordpress', 'name' => 'WordPress', 'from' => self::wordpress_version(), 'to' => (string) $offer->current, 'package' => !empty($offer->packages->full ?? $offer->download ?? '')]];
             }
         }
         return [];
+    }
+
+    /** WordPress's version as its files say now: an update in this request doesn't change the one it started with. */
+    private static function wordpress_version()
+    {
+        require ABSPATH . WPINC . '/version.php';
+        return (string) $wp_version;
     }
 
     private static function plugin_updates()
@@ -981,7 +1318,10 @@ class Site_MCP_Updates
             } else {
                 $name = 'WordPress';
             }
-            $out[] = ['item' => "$update->type/$update->slug/$update->language", 'name' => "$name ($update->language translation)", 'from' => '', 'to' => (string) $update->version, 'package' => !empty($update->package)];
+            // A translation's version is the date it was last changed (the plugin's version stays the same).
+            $installed = wp_get_installed_translations($update->type === 'core' ? 'core' : "{$update->type}s")[$update->slug][$update->language] ?? [];
+            $from = preg_replace('/(\d\d:\d\d(:\d\d)?)[+-]\d{4}$/', '$1', (string) ($installed['PO-Revision-Date'] ?? ''));
+            $out[] = ['item' => "$update->type/$update->slug/$update->language", 'name' => "$name ($update->language translation)", 'from' => $from, 'to' => (string) (($update->updated ?? '') ?: $update->version), 'package' => !empty($update->package)];
         }
         return $out;
     }
@@ -1002,9 +1342,6 @@ class Site_MCP_Updates
             return 'A new version is out, but no download is offered. For a premium plugin or theme this usually means its licence has lapsed.';
         }
         if (!$run['dry_run']) {
-            if (!isset(self::kinds()[$item['kind']]['apply'])) {
-                return 'For now the run updates plugins only; WordPress itself, themes and translations follow in a later version.';
-            }
             if (!wp_is_file_mod_allowed('site_mcp_updates')) {
                 return "This site doesn't allow WordPress to change its files (DISALLOW_FILE_MODS), so nothing is updated.";
             }

@@ -84,6 +84,22 @@ function publish_theme($slug, $version, array $files = [])
     return $path;
 }
 
+/** Installs a published theme version straight into the themes folder, as if it had always been there, and switches to it (false = don't). */
+function install_theme($slug, $version, $activate = true)
+{
+    $zip = new ZipArchive();
+    $path = SITE_MCP_TESTS_UPDATES . "themes/$slug/$version.zip";
+    if ($zip->open($path) !== true) {
+        fail("$slug $version hasn't been published (no $path)");
+    }
+    $zip->extractTo(get_theme_root());
+    $zip->close();
+    wp_clean_themes_cache();
+    if ($activate) {
+        switch_theme($slug);
+    }
+}
+
 /** Makes WordPress check for theme updates now. Returns what it offers: [stylesheet => new version]. */
 function theme_updates()
 {
@@ -94,14 +110,76 @@ function theme_updates()
 }
 
 /**
- * Makes the fake update source offer WordPress $version (only the offer: the
- * zip is empty, so installing it would fail). Returns the version WordPress
- * now offers, after checking.
+ * Publishes a translation to the fake update source, offered to an installed
+ * plugin or theme ($type) of folder name $slug until one as new as $updated
+ * (a date) is installed. $messages is [English => translated], or the
+ * contents of the pack's PHP file to make a broken one. Returns the zip's path.
  */
-function publish_core($version)
+function publish_translation($type, $slug, $locale, $updated, $messages)
+{
+    $dir = SITE_MCP_TESTS_UPDATES . "translations/$type/$slug/$locale";
+    wp_mkdir_p($dir);
+    $po = "msgid \"\"\nmsgstr \"\"\n\"PO-Revision-Date: $updated+0000\\n\"\n\"Language: $locale\\n\"\n";
+    $php = is_string($messages) ? $messages : '<?php return ' . var_export(['po-revision-date' => "$updated+0000", 'messages' => $messages], true) . ';';
+    $mo = pack('V7', 0x950412de, 0, 0, 28, 28, 0, 28); // An empty one: WordPress reads the PHP file instead.
+
+    $zip = new ZipArchive();
+    $path = "$dir/" . gmdate('YmdHis', strtotime("$updated UTC")) . '.zip';
+    if ($zip->open($path, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
+        fail("Couldn't create $path");
+    }
+    $zip->addFromString("$slug-$locale.po", $po);
+    $zip->addFromString("$slug-$locale.mo", $mo);
+    $zip->addFromString("$slug-$locale.l10n.php", $php);
+    $zip->close();
+    return $path;
+}
+
+/**
+ * Makes the fake update source offer WordPress $version, and returns the
+ * version WordPress now offers, after checking. With $files (even []), the
+ * offer is a real package: this site's own WordPress files, with version.php
+ * saying $version (and database version $db_version, if given), and $files
+ * added or replaced ([path in WordPress => contents]). Without, only the
+ * offer: its zip is empty, so installing it fails.
+ */
+function publish_core($version, ?array $files = null, $db_version = null)
 {
     wp_mkdir_p(SITE_MCP_TESTS_UPDATES . 'core');
-    file_put_contents(SITE_MCP_TESTS_UPDATES . "core/$version.zip", '');
+    $path = SITE_MCP_TESTS_UPDATES . "core/$version.zip";
+    if ($files === null) {
+        file_put_contents($path, '');
+    } else {
+        $zip = new ZipArchive();
+        if ($zip->open($path, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
+            fail("Couldn't create $path");
+        }
+        $add = function ($file, $name) use ($zip) {
+            $zip->addFile($file, "wordpress/$name");
+            $zip->setCompressionName("wordpress/$name", ZipArchive::CM_STORE); // Quicker to make and unpack.
+        };
+        foreach (['wp-admin', 'wp-includes'] as $dir) {
+            $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator(ABSPATH . $dir, FilesystemIterator::SKIP_DOTS));
+            foreach ($it as $file) {
+                $add($file->getPathname(), substr($file->getPathname(), strlen(ABSPATH)));
+            }
+        }
+        foreach (glob(ABSPATH . '*') as $file) {
+            if (is_file($file) && !in_array(basename($file), ['wp-config.php', '.maintenance'], true)) {
+                $add($file, basename($file));
+            }
+        }
+        $current = file_get_contents(ABSPATH . WPINC . '/version.php');
+        $current = preg_replace('/^\$wp_version = .*$/m', '$wp_version = ' . var_export($version, true) . ';', $current);
+        if ($db_version !== null) {
+            $current = preg_replace('/^\$wp_db_version = .*$/m', '$wp_db_version = ' . (int) $db_version . ';', $current);
+        }
+        $zip->addFromString('wordpress/wp-includes/version.php', $current);
+        foreach ($files as $name => $contents) {
+            $zip->addFromString("wordpress/$name", $contents);
+        }
+        $zip->close();
+    }
     wp_version_check([], true);
     foreach (get_site_transient('update_core')->updates ?? [] as $offer) {
         if ($offer->response === 'upgrade') {
