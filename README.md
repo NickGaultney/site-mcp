@@ -40,13 +40,16 @@ Sites see the update within about 12 hours, or straight away with "Check for upd
 tests/run.sh                          # every tests/test-*.php
 tests/run.sh tests/test-harness.php   # just one file
 tests/run.sh --remove                 # delete this copy's test site and database
+SITE_MCP_HUB_SRC=/path/to/site-mcp-inbox tests/run.sh   # against another hub checkout
 ```
 
-It builds a throwaway WordPress site, installs Site MCP from the working copy (as `release.sh` would zip it, uncommitted changes included), runs the tests and exits non-zero if any fail. It needs WP-CLI, MariaDB and PHP with the zip extension. The first run asks for sudo once, to create a `site_mcp_tests` database user that can only touch `smt_*` databases.
+It builds a throwaway WordPress site, installs Site MCP from the working copy (as `release.sh` would zip it, uncommitted changes included), runs the tests and exits non-zero if any fail. It needs WP-CLI, MariaDB, PHP with the zip extension, and Go for the hub. The first run asks for sudo once, to create a `site_mcp_tests` database user that can only touch `smt_*` databases.
 
 - **Where it lives:** everything is under `~/.cache/site-mcp-tests/`: a shared WordPress download, and a folder, database and localhost port for each working copy, so several worktrees can run tests at once. The site is rebuilt on every run, and each test file starts from the same freshly installed copy of it.
 - **What tests do:** tests drive the plugin only from outside, as an administrator: `tool('site_overview')` calls a tool and returns its result, and `http('GET', 'wp-json/...')` makes a real request to the site; `admin_http()` and `admin_post()` (a wp-admin form, with its nonce) do the same signed in, and `load_everywhere()` loads a PHP file both in the test and in the site's own requests, for example to register test checks. `mcp_tool()` calls a tool over the MCP endpoint instead, for when it must run with a plugin the test switched on, and `install_wordpress_org_plugin()` installs a real plugin such as Yoast SEO (cached for a day). Email is captured rather than sent, and `sent_mail()` lists it. Fixture plugins published with `publish_plugin()` are offered as updates by a fake update source. The helpers are in `tests/lib/harness.php` and `tests/lib/fixtures.php`, and `tests/test-harness.php` shows each one in use.
-- **What it can reach:** the test site can't reach any outside host except WordPress.org's plugin directory, and its WordPress.org update checks go to the fake source.
+- **Pages and schedules:** `submit_form($page, $form_id, $fields)` submits a form as a wp-admin page shows it (its own fields and nonce), like clicking its button, `page_text($html, $id)` reads part of a page, and `run_cron('hook')` runs a scheduled event (WP-Cron is off on the test site). `tests/test-hub.php` uses them.
+- **The hub:** the site talks to a real hub (site-mcp-inbox), built from `SITE_MCP_HUB_SRC` (default `~/site-mcp-inbox`, its working copy as it is, so check out a branch that matches this one) and started on its own port with an empty store for each test file. `SITE_MCP_HUB_URL` and `SITE_MCP_SHARE_URL` point at it, and `hub_admin('GET', '/v1/admin/fleet')` asks it what the `site-mcp-inbox` CLI would.
+- **What it can reach:** the test site can't reach any outside host except WordPress.org's plugin directory and the test hub, and its WordPress.org update checks go to the fake source.
 
 ## Layout
 
@@ -69,6 +72,7 @@ It builds a throwaway WordPress site, installs Site MCP from the working copy (a
   - `class-site-check.php`: the Site Check page in wp-admin (Overview plus a tab per section), with `assets/site-check.*`.
   - `audits/*.php`: each section's checks, fixes and tab, registered on `site_mcp_register_audits` and `site_mcp_site_check_tabs`.
   - `class-share.php`: sharing improvements with the inbox (registration, scrubbing names, domains and secrets, sending).
+  - `class-hub.php`: registering with the hub for status reporting (its own token, separate from sharing), the hub connection card's status, and `Site_MCP_Hub::request()` for calls to the hub.
   - `guides/`: standard guides adopted from shared improvements, served by the `guide` tool (format in its README).
   - `tools/*.php`: the tools, one file per group.
 - `rebuild/`: the rebuild kit (not in the zip).

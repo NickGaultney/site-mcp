@@ -1,8 +1,9 @@
 <?php
 /**
- * What tests can use: test() to declare one, tool() and http() to drive the
- * site, sent_mail() to see its email, the assert_*() functions, and the
- * fixture helpers in fixtures.php.
+ * What tests can use: test() to declare one; tool(), http(), admin_http(),
+ * admin_post(), submit_form() and run_cron() to drive the site; page_text()
+ * to read a page; sent_mail() to see its email; hub_admin() to ask the test
+ * hub; the assert_*() functions; and the fixture helpers in fixtures.php.
  */
 
 class Site_MCP_Test_Failure extends Exception
@@ -197,6 +198,102 @@ function load_everywhere($file)
     $file = realpath($file);
     file_put_contents(WPMU_PLUGIN_DIR . '/test-' . md5($file) . '.php', '<?php require ' . var_export($file, true) . ";\n");
     require $file;
+}
+
+/** The element with this id in an HTML page, or null. */
+function page_element($html, $id)
+{
+    $doc = new DOMDocument();
+    libxml_use_internal_errors(true);
+    $doc->loadHTML('<?xml encoding="utf-8"?>' . $html);
+    libxml_clear_errors();
+    return (new DOMXPath($doc))->query('//*[@id="' . $id . '"]')->item(0);
+}
+
+/** The text of the element with this id in an HTML page, with whitespace collapsed. Fails if there's none. */
+function page_text($html, $id)
+{
+    $el = page_element($html, $id);
+    if (!$el) {
+        fail("No element with id $id on the page");
+    }
+    return trim(preg_replace('/\s+/', ' ', $el->textContent));
+}
+
+/**
+ * Submits a form on a wp-admin page as the current user, like clicking its
+ * button: loads $page (e.g. "wp-admin/options-general.php?page=site-mcp"),
+ * finds the form with id $form_id (or the form inside that element), sends its
+ * fields (hidden ones, the nonce and checked boxes) with $fields on top (null
+ * leaves a field out, like unticking a box), and returns the response.
+ * Redirects aren't followed.
+ */
+function submit_form($page, $form_id, array $fields = [])
+{
+    $html = admin_http('GET', $page)['body'];
+    $form = page_element($html, $form_id);
+    if ($form && $form->nodeName !== 'form') {
+        $form = $form->getElementsByTagName('form')->item(0);
+    }
+    if (!$form) {
+        fail("No form $form_id on $page");
+    }
+    $values = [];
+    foreach ($form->getElementsByTagName('input') as $input) {
+        $type = $input->getAttribute('type');
+        if ($input->getAttribute('name') !== '' && (!in_array($type, ['checkbox', 'radio'], true) || $input->hasAttribute('checked'))) {
+            $values[$input->getAttribute('name')] = $input->getAttribute('value');
+        }
+    }
+    $action = $form->getAttribute('action');
+    $path = preg_replace('#^' . preg_quote(home_url('/'), '#') . '#', '', $action);
+    return admin_http('POST', $path, ['body' => array_filter(array_merge($values, $fields), fn ($v) => $v !== null)]);
+}
+
+/**
+ * Runs the scheduled event $hook now, the way WP-Cron does when it's due:
+ * a one-off event is removed first, a repeating one rescheduled. Fails if
+ * $hook isn't scheduled. (WP-Cron is off on the test site.) The object cache
+ * is flushed first, so it sees what HTTP requests have changed, as a fresh
+ * cron request would.
+ */
+function run_cron($hook)
+{
+    wp_cache_flush();
+    foreach (_get_cron_array() ?: [] as $time => $hooks) {
+        foreach ($hooks[$hook] ?? [] as $event) {
+            // Unscheduled first: run early, a repeating event can be rescheduled for the time it had.
+            wp_unschedule_event($time, $hook, $event['args']);
+            if ($event['schedule']) {
+                wp_reschedule_event($time, $event['schedule'], $hook, $event['args']);
+            }
+            do_action_ref_array($hook, $event['args']);
+            return;
+        }
+    }
+    fail("$hook isn't scheduled");
+}
+
+/**
+ * Calls the test hub's admin API (what the site-mcp-inbox CLI uses), e.g.
+ * hub_admin('GET', '/v1/admin/fleet'). Returns the decoded JSON answer.
+ */
+function hub_admin($method, $path, $body = null)
+{
+    $response = wp_remote_request(SITE_MCP_TESTS_HUB . $path, [
+        'method'  => $method,
+        'timeout' => 10,
+        'headers' => ['Authorization' => 'Bearer ' . SITE_MCP_TESTS_HUB_TOKEN, 'Content-Type' => 'application/json'],
+        'body'    => $body === null ? null : wp_json_encode($body),
+    ]);
+    if (is_wp_error($response)) {
+        fail("The test hub didn't answer $method $path: " . $response->get_error_message());
+    }
+    $code = wp_remote_retrieve_response_code($response);
+    if ($code >= 300) {
+        fail("The test hub answered $method $path with $code: " . wp_remote_retrieve_body($response) . ($code === 404 ? ' (is SITE_MCP_HUB_SRC a hub with this endpoint?)' : ''));
+    }
+    return json_decode(wp_remote_retrieve_body($response), true);
 }
 
 /** Email the site has "sent" since this test file started, oldest first: [{to: [], subject, message, headers, attachments}]. */
