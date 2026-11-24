@@ -1,0 +1,60 @@
+<?php
+/**
+ * Fixture plugins and the fake update source. A test publishes versions of a
+ * fixture plugin; WordPress's update checks (which the test site sends to the
+ * fake source instead of WordPress.org) then offer the newest one, and its
+ * zip downloads from the test site like a real update.
+ */
+
+/**
+ * Publishes version $version of fixture plugin $slug to the fake update source.
+ * $code is PHP for its main file, after the plugin header (e.g. a shortcode, a
+ * fatal error, a database change). $files adds other files: [path in the
+ * plugin's folder => contents]. Returns the zip's path.
+ */
+function publish_plugin($slug, $version, $code = '', array $files = [])
+{
+    $dir = SITE_MCP_TESTS_UPDATES . "plugins/$slug";
+    wp_mkdir_p($dir);
+    $name = ucwords(str_replace('-', ' ', $slug));
+    $files = ["$slug.php" => "<?php\n/**\n * Plugin Name: $name\n * Version: $version\n */\n\n$code\n"] + $files;
+
+    $zip = new ZipArchive();
+    $path = "$dir/$version.zip";
+    if ($zip->open($path, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
+        fail("Couldn't create $path");
+    }
+    foreach ($files as $file => $contents) {
+        $zip->addFromString("$slug/$file", $contents);
+    }
+    $zip->close();
+    return $path;
+}
+
+/** Installs a published version straight into the plugins folder, as if it had always been there, and turns it on. */
+function install_plugin($slug, $version, $activate = true)
+{
+    $zip = new ZipArchive();
+    $path = SITE_MCP_TESTS_UPDATES . "plugins/$slug/$version.zip";
+    if ($zip->open($path) !== true) {
+        fail("$slug $version hasn't been published (no $path)");
+    }
+    $zip->extractTo(WP_PLUGIN_DIR);
+    $zip->close();
+    wp_clean_plugins_cache();
+    if ($activate) {
+        $result = activate_plugin("$slug/$slug.php");
+        if (is_wp_error($result)) {
+            fail("Couldn't activate $slug $version: " . $result->get_error_message());
+        }
+    }
+}
+
+/** Makes WordPress check for plugin updates now. Returns what it offers: [plugin file => new version]. */
+function plugin_updates()
+{
+    wp_clean_plugins_cache();
+    wp_update_plugins();
+    $updates = get_site_transient('update_plugins');
+    return array_map(fn ($update) => $update->new_version, (array) ($updates->response ?? []));
+}

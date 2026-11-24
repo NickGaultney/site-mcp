@@ -34,6 +34,20 @@ Installed sites check this repository's releases and update like any other plugi
 
 Sites see the update within about 12 hours, or straight away with "Check for updates" on the Plugins page.
 
+## Running the tests
+
+```
+tests/run.sh                          # every tests/test-*.php
+tests/run.sh tests/test-harness.php   # just one file
+tests/run.sh --remove                 # delete this copy's test site and database
+```
+
+It builds a throwaway WordPress site, installs Site MCP from the working copy (as `release.sh` would zip it, uncommitted changes included), runs the tests and exits non-zero if any fail. It needs WP-CLI, MariaDB and PHP with the zip extension. The first run asks for sudo once, to create a `site_mcp_tests` database user that can only touch `smt_*` databases.
+
+- **Where it lives:** everything is under `~/.cache/site-mcp-tests/`: a shared WordPress download, and a folder, database and localhost port for each working copy, so several worktrees can run tests at once. The site is rebuilt on every run, and each test file starts from the same freshly installed copy of it.
+- **What tests do:** tests drive the plugin only from outside, as an administrator: `tool('site_overview')` calls a tool and returns its result, and `http('GET', 'wp-json/...')` makes a real request to the site. Email is captured rather than sent, and `sent_mail()` lists it. Fixture plugins published with `publish_plugin()` are offered as updates by a fake update source. The helpers are in `tests/lib/harness.php` and `tests/lib/fixtures.php`, and `tests/test-harness.php` shows each one in use.
+- **What it can reach:** the test site can't reach any outside host except WordPress.org's plugin directory, and its WordPress.org update checks go to the fake source.
+
 ## Layout
 
 - `site-mcp.php`: bootstrap and the update checker.
@@ -53,5 +67,6 @@ Sites see the update within about 12 hours, or straight away with "Check for upd
   - `guides/`: standard guides adopted from shared improvements, served by the `guide` tool (format in its README).
   - `tools/*.php`: the tools, one file per group.
 - `rebuild/`: the rebuild kit (not in the zip).
+- `tests/`: the test harness and tests (not in the zip).
 - `.claude/skills/review-suggestions/`: how to review the inbox and adopt standards (not in the zip).
 - `vendor/plugin-update-checker`: [YahnisElsts/plugin-update-checker](https://github.com/YahnisElsts/plugin-update-checker) v5.7, MIT licensed.
