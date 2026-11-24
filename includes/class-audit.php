@@ -44,7 +44,7 @@ class Site_MCP_Audit
      *   applies (optional callable(): bool; when false the check is left out),
      *   run (callable(): null|array: nothing when the check passes, else one finding or a list of them;
      *        a finding is {title, explanation, id?, severity?, items?, fix?}, items being post IDs,
-     *        strings or {label, url}. Throw to report that the check couldn't run, with why.)
+     *        strings or {label, url?, edit?, post_id?}. Throw to report that the check couldn't run, with why.)
      * }
      */
     public static function check($id, array $def)
@@ -145,6 +145,8 @@ class Site_MCP_Audit
         $sections = $section === null ? self::sections() : [self::section_arg($section)];
         $state = self::stored();
         foreach ($sections as $key) {
+            // Lets a section drop what it gathered for an earlier run in this request, such as fetched pages.
+            do_action('site_mcp_audit_start', $key);
             $results = [];
             foreach (self::checks($key) as $id => $check) {
                 $results[$id] = self::run_check($id, $check);
@@ -209,7 +211,8 @@ class Site_MCP_Audit
             ]);
         }
         if (is_array($item)) {
-            return array_map('strval', array_intersect_key($item, array_flip(['label', 'url', 'edit']))) + ['label' => ''];
+            $out = array_map('strval', array_intersect_key($item, array_flip(['label', 'url', 'edit']))) + ['label' => ''];
+            return $out + (empty($item['post_id']) ? [] : ['post_id' => (int) $item['post_id']]);
         }
         return ['label' => (string) $item];
     }
