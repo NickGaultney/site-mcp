@@ -9,6 +9,16 @@ function hub_site()
     return $fleet[0];
 }
 
+/** Registers the site with the hub once and has the maintainer approve it, so run reports reach the hub. */
+function connected()
+{
+    if (!hub_admin('GET', '/v1/admin/fleet')) {
+        run_cron('site_mcp_hub_sync'); // Scheduled once, on activation.
+        hub_admin('POST', '/v1/admin/fleet/' . hub_site()['id'] . '/approve', ['approved' => true]);
+        run_cron('site_mcp_health_check');
+    }
+}
+
 /** The hold of an item, as updates_status shows it, or null. */
 function held($file)
 {
@@ -86,10 +96,34 @@ test('a hold is dropped once the item has no update waiting', function () {
     assert_contains("Fixture Manual no longer has an update waiting, so it isn't held any more.", array_column(run_log(), 'message'));
 });
 
+test('a held plugin whose installed version has a known vulnerability reaches the hub as held_vulnerable', function () {
+    connected();
+    publish_plugin('fixture-exposed', '1.0', signup('exposed_signup'));
+    install_plugin('fixture-exposed', '1.0');
+    publish_plugin('fixture-exposed', '2.0'); // The fix, but it drops the shortcode.
+    shortcode_page('Exposed', '<!-- wp:shortcode -->[exposed_signup]<!-- /wp:shortcode -->');
+    publish_vulnerabilities([['type' => 'plugin', 'slug' => 'fixture-exposed', 'name' => 'Fixture Exposed', 'to' => '1.0', 'fixed' => '2.0', 'cve' => 'CVE-2026-0115', 'title' => 'Fixture Exposed <= 1.0 - Stored XSS']]);
+    plugin_updates();
+    $file = 'fixture-exposed/fixture-exposed.php';
+
+    $item = run_item(live_run(), $file);
+    assert_same('rolled_back', $item['status'], $item['message']);
+    assert_same('1.0', plugin_version($file));
+
+    $site = hub_site();
+    $held = array_column($site['report']['held'], null, 'item')[$file] ?? null;
+    assert_same(['2.0', '1.0', true], [$held['version'] ?? null, $held['installed'] ?? null, $held['vulnerable'] ?? null], wp_json_encode($site['report']['held']));
+    $kinds = fn ($item) => array_column(array_filter($site['problems'], fn ($p) => $p['item'] === $item), null, 'kind');
+    $problem = $kinds($file)['held_vulnerable'] ?? null;
+    assert_true($problem !== null, wp_json_encode($site['problems']));
+    assert_true(!isset($kinds($file)['held']), 'Not also plainly held');
+    assert_contains('Fixture Exposed 1.0 has a known vulnerability: Fixture Exposed <= 1.0 - Stored XSS (CVE-2026-0115), fixed in 2.0', $problem['detail']);
+    // A held plugin that isn't in the feed is only held.
+    assert_same(['held'], array_keys($kinds('fixture-flaky/fixture-flaky.php')));
+});
+
 test('an update whose undo leaves the site broken is reported as a failed rollback, and the run stops updating', function () {
-    run_cron('site_mcp_hub_sync');
-    hub_admin('POST', '/v1/admin/fleet/' . hub_site()['id'] . '/approve', ['approved' => true]);
-    run_cron('site_mcp_health_check');
+    connected();
     // Version 2 switches its own shortcode off with a setting that version 1 also reads, so putting 1.0 back doesn't help.
     publish_plugin('fixture-sticky', '1.0', "if (!get_option('fixture_sticky_off')) { " . signup('sticky_signup') . ' }');
     install_plugin('fixture-sticky', '1.0');

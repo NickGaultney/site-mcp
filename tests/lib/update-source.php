@@ -8,6 +8,9 @@
  * updates/translations/<plugin|theme>/<slug>/<locale>/<YmdHis>.zip, offered
  * to an installed plugin or theme while the installed one is older, whatever
  * languages the site has.
+ *
+ * /_updates/wordfence is the test hub's Wordfence Intelligence feed:
+ * updates/wordfence.json, written by publish_vulnerabilities().
  */
 $updates = dirname($_SERVER['DOCUMENT_ROOT']) . '/updates/';
 $base = 'http://' . $_SERVER['HTTP_HOST'] . '/_updates/';
@@ -21,6 +24,19 @@ if (preg_match('#^(plugins|themes|core|translations/(?:plugin|theme)/[a-z0-9_-]+
 }
 
 header('Content-Type: application/json');
+
+if ($route === 'wordfence') {
+    if (($_SERVER['HTTP_AUTHORIZATION'] ?? '') !== 'Bearer test-wordfence-key') {
+        http_response_code(401);
+        echo '{"errors":[{"status":401,"detail":"API key must be supplied using a Bearer token."}]}';
+    } elseif (!is_file($updates . 'wordfence.json')) {
+        http_response_code(404);
+        echo '{"errors":[{"status":404}]}';
+    } else {
+        readfile($updates . 'wordfence.json');
+    }
+    return;
+}
 
 /** The versions published in a folder of the fake source, lowest first. */
 function site_mcp_tests_versions($dir)

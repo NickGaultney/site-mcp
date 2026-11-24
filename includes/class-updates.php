@@ -35,7 +35,12 @@ defined('ABSPATH') || exit;
  * for everything it manages, so nothing is updated unchecked.
  *
  * An item that fails is held: tried again in the next runs, HOLD_TRIES runs in
- * all, then left alone until the hold is cleared.
+ * all, then left alone until the hold is cleared or a newer version comes out.
+ *
+ * The site's owner (and their Claude) can exclude plugins and themes, move the
+ * run to another time of day and clear holds, but not turn the run off: only
+ * SITE_MCP_AUTO_UPDATES = false in wp-config.php does that, so a site can't
+ * be opted out of its security fixes by accident.
  */
 class Site_MCP_Updates
 {
@@ -128,12 +133,15 @@ class Site_MCP_Updates
     }
 
     /**
-     * Whether the runner is on. Only the maintainer can turn it off, with
-     * SITE_MCP_AUTO_UPDATES set to false in wp-config.php.
+     * Whether the run happens at all. Only SITE_MCP_AUTO_UPDATES = false in
+     * wp-config.php turns it off: it's the maintainer's switch, so a client
+     * can't opt the site out of its security fixes from the dashboard or
+     * through Claude (they can exclude single plugins and themes instead).
+     * The nightly audits run either way.
      */
     public static function enabled()
     {
-        return !defined('SITE_MCP_AUTO_UPDATES') || SITE_MCP_AUTO_UPDATES;
+        return !defined('SITE_MCP_AUTO_UPDATES') || (bool) SITE_MCP_AUTO_UPDATES;
     }
 
     /**
@@ -149,14 +157,20 @@ class Site_MCP_Updates
     /**
      * Whether the run updates an item WordPress's auto-updater is asking
      * about ($item is its update offer): everything but Site MCP, which
-     * updates itself from its own releases.
+     * updates itself from its own releases. Excluded items too: an exclusion
+     * means "hold this back", which WordPress updating it would undo.
      */
     private static function manages($type, $item)
     {
         return !($type === 'plugin' && dirname((string) ($item->plugin ?? '')) === dirname(plugin_basename(SITE_MCP_FILE)));
     }
 
-    /** Settings: the run's time of day, this site's offset in minutes, and whether live mode is on. */
+    /**
+     * Settings: the run's time of day, this site's offset in minutes, whether
+     * live mode is on, and the plugins and themes the owner excluded
+     * ({item id: {kind, item, name, since, by, note}}). Only the owner's
+     * changes write it, never the worker.
+     */
     public static function settings()
     {
         $saved = get_option(self::OPTION);
@@ -164,7 +178,96 @@ class Site_MCP_Updates
             $saved = (is_array($saved) ? $saved : []) + ['offset' => wp_rand(0, 60)];
             update_option(self::OPTION, $saved);
         }
-        return $saved + ['time' => self::TIME, 'live' => false];
+        return $saved + ['time' => self::TIME, 'live' => false, 'exclude' => []];
+    }
+
+    private static function save_settings(array $changes)
+    {
+        update_option(self::OPTION, array_merge(self::settings(), $changes));
+    }
+
+    /* ---------- The owner's controls ---------- */
+
+    /** The plugins and themes the owner keeps out of the run, by item id. */
+    public static function excluded()
+    {
+        return (array) self::settings()['exclude'];
+    }
+
+    /**
+     * Keeps a plugin or theme out of the run ($exclude true), or lets it back
+     * in. $item is a plugin file ("akismet/akismet.php"), a plugin's folder,
+     * or a theme's folder; $kind ("plugin" or "theme") settles a folder that
+     * is both. Returns a sentence saying what changed. Throws if there's no
+     * such plugin or theme.
+     */
+    public static function exclude($item, $exclude = true, $kind = null, $note = '')
+    {
+        $item = trim((string) $item);
+        $list = self::excluded();
+        if (!$exclude) {
+            $id = isset($list[$item]) ? $item : array_key_first(array_filter($list, fn ($entry) => dirname($entry['item']) === $item && (!$kind || $entry['kind'] === $kind)));
+            if ($id === null) {
+                throw new Site_MCP_Error("$item isn't excluded." . ($list ? ' Excluded: ' . implode(', ', array_keys($list)) . '.' : ' Nothing is.'));
+            }
+            $name = $list[$id]['name'];
+            unset($list[$id]);
+            self::save_settings(['exclude' => $list]);
+            return "$name is back in the nightly updates.";
+        }
+        [$kind, $id, $name] = self::find($item, $kind);
+        if ($kind === 'plugin' && dirname($id) === dirname(plugin_basename(SITE_MCP_FILE))) {
+            throw new Site_MCP_Error('Site MCP is never updated by the nightly run; it has its own updates.');
+        }
+        $user = wp_get_current_user();
+        $list[$id] = ['kind' => $kind, 'item' => $id, 'name' => $name, 'since' => $list[$id]['since'] ?? time(), 'by' => $user->exists() ? $user->display_name : '', 'note' => sanitize_text_field((string) $note)];
+        self::save_settings(['exclude' => $list]);
+        return "$name is excluded from the nightly updates: the run leaves it out until the exclusion is removed. Its updates are up to you (or your maintainer).";
+    }
+
+    /**
+     * Moves the run to another time of day ("HH:MM", site time). This site's
+     * offset is still added, so a fleet set to the same time doesn't start at
+     * once. The nightly audits follow. Throws for a time that isn't one.
+     */
+    public static function set_time($time)
+    {
+        if (!preg_match('/^([01]?\d|2[0-3]):([0-5]\d)$/', trim((string) $time), $m)) {
+            throw new Site_MCP_Error("Give the time as HH:MM in the site's time (24-hour), e.g. 01:30, not \"$time\".");
+        }
+        $time = sprintf('%02d:%s', $m[1], $m[2]);
+        self::save_settings(['time' => $time]);
+        self::schedule();
+        Site_MCP_Audit::schedule();
+        $offset = (int) self::settings()['offset'];
+        if (!self::enabled()) {
+            return "The nightly updates are set to start at $time site time, plus this site's $offset minutes, but they're turned off for this site in wp-config.php (SITE_MCP_AUTO_UPDATES), so they won't run until the maintainer turns them back on.";
+        }
+        return "The nightly updates now start at $time site time, plus this site's $offset minutes: next at " . wp_date('Y-m-d H:i', self::scheduled()) . '.';
+    }
+
+    /** An installed plugin or theme by file or folder: [kind, item id, name]. */
+    private static function find($item, $kind)
+    {
+        require_once ABSPATH . 'wp-admin/includes/plugin.php';
+        $found = [];
+        if ($kind !== 'theme') {
+            foreach (get_plugins() as $file => $plugin) {
+                if ($file === $item || dirname($file) === $item) {
+                    $found[] = ['plugin', $file, $plugin['Name']];
+                }
+            }
+        }
+        if ($kind !== 'plugin' && wp_get_theme($item)->exists()) {
+            $found[] = ['theme', $item, wp_get_theme($item)->get('Name')];
+        }
+        if (!$found) {
+            throw new Site_MCP_Error("No plugin or theme called $item is installed. Pass a plugin's file (as plugins_list shows it) or folder, or a theme's folder.");
+        }
+        if (count($found) > 1) {
+            throw new Site_MCP_Error("$item is both a plugin and a theme here. Pass kind: \"plugin\" or \"theme\".");
+        }
+        return $found[0];
     }
 
     /** When the next run starts, as a timestamp: the run's time of day in the site's timezone, plus the offset. */
@@ -195,11 +298,18 @@ class Site_MCP_Updates
     /**
      * Keeps the nightly event at the next start time, moving it when the
      * time, offset or timezone has changed. One that's already due is left
-     * for WP-Cron to run.
+     * for WP-Cron to run. While the run is turned off there's no event (the
+     * nightly audits keep their own).
      */
     public static function schedule()
     {
         $at = self::scheduled();
+        if (!self::enabled()) {
+            if ($at) {
+                wp_unschedule_hook(self::NIGHTLY);
+            }
+            return;
+        }
         if ($at && $at <= time()) {
             return;
         }
@@ -210,13 +320,16 @@ class Site_MCP_Updates
         }
     }
 
-    /** The nightly event: starts tonight's run, or carries on one still going. */
+    /** The nightly event: starts tonight's run, or carries on one still going (even after the run is turned off, so it ends cleanly). */
     public static function nightly($due = null)
     {
         self::schedule();
         $run = self::run();
         if ($run && $run['status'] === 'running') {
             self::work();
+            return;
+        }
+        if (!self::enabled()) {
             return;
         }
         if ($due && time() - (int) $due > self::LATE) {
@@ -229,10 +342,13 @@ class Site_MCP_Updates
     /**
      * Starts a run and works its first chunk. $trigger is "schedule" or
      * "manual". Returns false if a run is already going (it carries on
-     * instead).
+     * instead), or the run is turned off.
      */
     public static function start($trigger = 'manual')
     {
+        if (!self::enabled()) {
+            return false;
+        }
         if (!self::lock()) {
             return false; // Another request is working on a run, or starting one.
         }
@@ -414,7 +530,7 @@ class Site_MCP_Updates
             usort($found, fn ($a, $b) => strcasecmp($a['name'], $b['name']));
             foreach ($found as $item) {
                 $item = ['kind' => $kind] + $item;
-                $offered[$item['item']] = true;
+                $offered[$item['item']] = $item['to'];
                 $reason = self::skip_reason($item, $run);
                 if ($reason) {
                     $run['skipped'][] = $item + ['reason' => $reason];
@@ -431,6 +547,10 @@ class Site_MCP_Updates
             if (!isset($offered[$id])) {
                 self::release($id);
                 self::log($run, ['item' => $id], 'ok', "{$hold['name']} no longer has an update waiting, so it isn't held any more.");
+            } elseif ($hold['attempts'] >= self::HOLD_TRIES && self::newer($offered[$id], $hold)) {
+                // The author may have fixed what broke: the new version gets its own tries.
+                self::release($id);
+                self::log($run, ['item' => $id], 'ok', "{$hold['name']} {$offered[$id]} is out, newer than the {$hold['version']} that failed, so it isn't held any more and is tried again.");
             }
         }
         foreach ($run['skipped'] as $item) {
@@ -1142,6 +1262,9 @@ class Site_MCP_Updates
     {
         $holds = self::holds();
         $was = $holds[$item['item']] ?? [];
+        if ($was && $was['version'] !== $item['to']) {
+            $was = []; // A different version failed: its tries start again.
+        }
         $hold = [
             'kind'     => $item['kind'],
             'item'     => $item['item'],
@@ -1157,6 +1280,32 @@ class Site_MCP_Updates
         return $hold['attempts'] < self::HOLD_TRIES
             ? "It's held, and tried again in the next run (it has failed {$hold['attempts']} of " . self::HOLD_TRIES . ' tries).'
             : 'It has failed ' . self::HOLD_TRIES . ' runs in a row, so it stays held until the hold is cleared.';
+    }
+
+    /** Whether $version is newer than the version a hold failed at. */
+    private static function newer($version, array $hold)
+    {
+        return version_compare((string) $version, (string) $hold['version'], '>');
+    }
+
+    /**
+     * Clears an item's hold, so the next run tries it again as if it had
+     * never failed. $item is the id updates_status shows (a plugin's file,
+     * a theme's folder) or a plugin's folder. Returns a sentence saying what
+     * changed; throws if the item isn't held. The holds are read again just
+     * before writing, since a running run writes them too.
+     */
+    public static function clear_hold($item)
+    {
+        $item = trim((string) $item);
+        $holds = self::holds();
+        $id = isset($holds[$item]) ? $item : array_key_first(array_filter($holds, fn ($hold) => $hold['kind'] === 'plugin' && dirname($hold['item']) === $item));
+        if ($id === null) {
+            throw new Site_MCP_Error("$item isn't held." . ($holds ? ' Held: ' . implode(', ', array_keys($holds)) . '.' : ' Nothing is.'));
+        }
+        $hold = $holds[$id];
+        self::release($id);
+        return "{$hold['name']} isn't held any more: the next run tries {$hold['version']} (or whatever is newest) again, with " . self::HOLD_TRIES . ' tries before it\'s held again.';
     }
 
     private static function release($id)
@@ -1224,8 +1373,32 @@ class Site_MCP_Updates
                 'items'   => array_map(fn ($item) => array_intersect_key($item, array_flip(['kind', 'item', 'name', 'from', 'to', 'status', 'message'])) + (empty($item['check']) ? [] : ['check' => $pick($item['check'], ['page', 'signal', 'message'])]), $run['items']),
                 'skipped' => $pick($run['skipped'], ['kind', 'item', 'name', 'from', 'to', 'reason']),
             ],
-            'held'     => array_map(fn ($hold) => ['kind' => $hold['kind'], 'item' => $hold['item'], 'name' => $hold['name'], 'version' => $hold['version'], 'since' => $time($hold['since']), 'attempts' => (int) $hold['attempts'], 'message' => $hold['message']], array_values(self::holds())),
+            'held'     => array_map(fn ($hold) => ['kind' => $hold['kind'], 'item' => $hold['item'], 'name' => $hold['name'], 'version' => $hold['version'], 'since' => $time($hold['since']), 'attempts' => (int) $hold['attempts'], 'message' => $hold['message']] + array_filter(['installed' => self::installed_version($hold)]), array_values(self::holds())),
         ];
+    }
+
+    /**
+     * The version of a held item the site runs now, read from its files, or ''.
+     * The hub looks it up in its vulnerability data, so a held plugin whose
+     * old version is vulnerable gets a daily reminder.
+     */
+    private static function installed_version(array $hold)
+    {
+        switch ($hold['kind']) {
+            case 'plugin':
+                $file = WP_PLUGIN_DIR . '/' . $hold['item'];
+                if (!is_file($file)) {
+                    return '';
+                }
+                require_once ABSPATH . 'wp-admin/includes/plugin.php';
+                return (string) get_plugin_data($file, false, false)['Version'];
+            case 'theme':
+                $theme = wp_get_theme($hold['item']);
+                return $theme->exists() ? (string) $theme->get('Version') : '';
+            case 'core':
+                return (string) get_bloginfo('version');
+        }
+        return '';
     }
 
     /* ---------- What can be updated ---------- */
@@ -1338,6 +1511,10 @@ class Site_MCP_Updates
         if ($item['kind'] === 'theme' && self::custom_theme($item['item'])) {
             return "This is the site's own theme (it has version history in Site MCP), so it's never replaced by a download.";
         }
+        $excluded = self::excluded()[$item['item']] ?? null;
+        if ($excluded && $excluded['kind'] === $item['kind']) {
+            return 'Excluded from the nightly updates on ' . wp_date('Y-m-d', $excluded['since']) . ($excluded['note'] !== '' ? " ({$excluded['note']})" : '') . ', so its updates are left to the site\'s owner until the exclusion is removed.';
+        }
         if (!$item['package']) {
             return 'A new version is out, but no download is offered. For a premium plugin or theme this usually means its licence has lapsed.';
         }
@@ -1351,7 +1528,7 @@ class Site_MCP_Updates
             }
         }
         $hold = self::holds()[$item['item']] ?? null;
-        if ($hold && $hold['attempts'] >= self::HOLD_TRIES) {
+        if ($hold && $hold['attempts'] >= self::HOLD_TRIES && !self::newer($item['to'], $hold)) {
             return sprintf('Held since %s: it failed %d runs in a row, so it\'s left alone until the hold is cleared. The last time: %s', wp_date('Y-m-d', $hold['since']), $hold['attempts'], $hold['message']);
         }
         return null;
@@ -1418,6 +1595,8 @@ class Site_MCP_Updates
         self::schedule();
         $settings = self::settings();
         return [
+            'enabled'  => self::enabled(),
+            'locked'   => defined('SITE_MCP_AUTO_UPDATES'),
             'dry_run'  => self::dry_run(),
             'schedule' => [
                 'time'           => $settings['time'],
@@ -1425,6 +1604,7 @@ class Site_MCP_Updates
                 'timezone'       => wp_timezone_string(),
                 'next_run'       => self::scheduled() ? wp_date('Y-m-d H:i', self::scheduled()) : null,
             ],
+            'excluded' => array_map(fn ($entry) => ['since' => wp_date('Y-m-d H:i', $entry['since'])] + $entry, array_values(self::excluded())),
             'last_run' => self::describe(self::run()),
             'held'     => array_map(fn ($hold) => ['since' => wp_date('Y-m-d H:i', $hold['since']), 'last_tried' => wp_date('Y-m-d H:i', $hold['last'])] + array_diff_key($hold, ['last' => 0]), array_values(self::holds())),
         ];

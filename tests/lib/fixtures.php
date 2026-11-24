@@ -190,6 +190,52 @@ function publish_core($version, ?array $files = null, $db_version = null)
 }
 
 /**
+ * Puts these vulnerabilities in the test hub's Wordfence feed (served by the
+ * fake update source) and has the hub download it now. Each is ['type' =>
+ * plugin|theme|core, 'slug', 'name', 'to' => last affected version (inclusive),
+ * optional 'from' (default '*'), 'fixed' => first fixed version or null,
+ * 'title', 'cve', 'score', 'rating', 'informational']. Returns their record IDs.
+ */
+function publish_vulnerabilities(array $vulns)
+{
+    $feed = [];
+    $ids = [];
+    $credit = [
+        'message' => 'This record contains material that is subject to copyright',
+        'defiant' => ['notice' => 'Copyright 2012-2026 Defiant Inc.', 'license' => "Defiant hereby grants you a perpetual licence, provided that you include a hyperlink to this vulnerability record and reproduce Defiant's copyright designation and this license.", 'license_url' => 'https://www.wordfence.com/wordfence-intelligence-terms-and-conditions/'],
+        'mitre'   => ['notice' => 'Copyright 1999-2026 The MITRE Corporation', 'license' => "CVE Usage: MITRE hereby grants you a perpetual licence, provided that you reproduce MITRE's copyright designation and this license.", 'license_url' => 'https://www.cve.org/Legal/TermsOfUse'],
+    ];
+    foreach (array_values($vulns) as $i => $v) {
+        $id = sprintf('%08d-0000-4000-8000-%012d', $i + 1, $i + 1);
+        $from = $v['from'] ?? '*';
+        $fixed = $v['fixed'] ?? null;
+        $feed[$id] = [
+            'id'                => $id,
+            'title'             => $v['title'] ?? "{$v['name']} <= {$v['to']} - Cross-Site Scripting",
+            'software'          => [[
+                'type' => $v['type'], 'name' => $v['name'], 'slug' => $v['slug'],
+                'affected_versions' => ["$from-{$v['to']}" => ['from_version' => $from, 'from_inclusive' => true, 'to_version' => $v['to'], 'to_inclusive' => true]],
+                'patched' => $fixed !== null, 'patched_versions' => $fixed !== null ? [$fixed] : [],
+                'remediation' => $fixed !== null ? "Update to version $fixed, or a newer patched version" : 'No known patch available.',
+            ]],
+            'informational'     => $v['informational'] ?? false,
+            'description'       => 'A test vulnerability.',
+            'references'        => ["https://www.wordfence.com/threat-intel/vulnerabilities/id/$id?source=api-prod"],
+            'cve'               => $v['cve'] ?? null,
+            'cvss'              => ['vector' => 'CVSS:3.1/AV:N', 'score' => $v['score'] ?? 6.1, 'rating' => $v['rating'] ?? 'Medium'],
+            'published'         => '2026-11-01 00:00:00',
+            'updated'           => null,
+            'copyrights'        => isset($v['cve']) ? $credit : array_diff_key($credit, ['mitre' => 1]),
+        ];
+        $ids[] = $id;
+    }
+    wp_mkdir_p(SITE_MCP_TESTS_UPDATES);
+    file_put_contents(SITE_MCP_TESTS_UPDATES . 'wordfence.json', wp_json_encode($feed ?: new stdClass()));
+    hub_admin('POST', '/v1/admin/vulns/refresh');
+    return $ids;
+}
+
+/**
  * Installs and turns on the current release of a real plugin from WordPress.org, e.g.
  * install_wordpress_org_plugin('wordpress-seo', 'wp-seo.php') for Yoast SEO. Each zip is
  * downloaded once a day into ~/.cache/site-mcp-tests/wordpress-org/ and shared by every worktree.

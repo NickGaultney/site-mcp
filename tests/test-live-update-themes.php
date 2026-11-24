@@ -129,6 +129,9 @@ test("WordPress's own auto-updates are off for everything the run updates while 
 
     live_updates();
     assert_same(['plugin' => false, 'site-mcp' => true, 'theme' => false, 'core' => false, 'translation' => false, 'translation after an update' => false], wordpress_would_update(), 'Only Site MCP still updates itself');
+    tool('updates_exclude', ['item' => 'fixture-words/fixture-words.php']);
+    assert_same(false, wordpress_would_update()['plugin'], "An excluded plugin is held back from WordPress's own updates too");
+    tool('updates_exclude', ['item' => 'fixture-words/fixture-words.php', 'exclude' => false]);
 
     live_updates(false);
     assert_same($own, wordpress_would_update(), 'Back on with live mode off');

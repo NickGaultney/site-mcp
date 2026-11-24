@@ -31,6 +31,7 @@ class Site_MCP_Admin
         add_action('admin_post_site_mcp_fluent_cart', [__CLASS__, 'fluent_cart']);
         add_action('admin_post_site_mcp_share', [__CLASS__, 'share']);
         add_action('admin_post_site_mcp_hub', [__CLASS__, 'hub']);
+        add_action('admin_post_site_mcp_updates_time', [__CLASS__, 'updates_time']);
         add_action('admin_post_site_mcp_builtins', [__CLASS__, 'builtins']);
         add_action('admin_post_site_mcp_ai_crawlers', [__CLASS__, 'ai_crawlers']);
         add_action('admin_post_site_mcp_llms', [__CLASS__, 'llms']);
@@ -314,6 +315,19 @@ class Site_MCP_Admin
         exit;
     }
 
+    /** The nightly updates card's time. Whether the run is on at all is only set in wp-config.php. */
+    public static function updates_time()
+    {
+        self::guard('site_mcp_updates_time');
+        try {
+            self::notice('ok', Site_MCP_Updates::set_time(sanitize_text_field(wp_unslash($_POST['updates_time'] ?? ''))));
+        } catch (Site_MCP_Error $e) {
+            self::notice('error', $e->getMessage());
+        }
+        wp_safe_redirect(admin_url('options-general.php?page=' . self::PAGE . '#smcp-updates'));
+        exit;
+    }
+
     /** Check now on the hub card: registers the site, or asks the hub whether it's approved yet. */
     public static function hub()
     {
@@ -548,6 +562,36 @@ class Site_MCP_Admin
             <p class="smcp-hint"><?php echo esc_html($line); ?></p>
             <?php if ($status['error']) : ?><div class="smcp-alert smcp-alert--error"><?php echo esc_html($status['error']); ?></div><?php endif; ?>
         </form>
+        <?php
+    }
+
+    private static function updates_card($form)
+    {
+        if (!current_user_can('manage_options')) {
+            return;
+        }
+        $status = Site_MCP_Updates::status();
+        $schedule = $status['schedule'];
+        $line = $status['enabled']
+            ? 'Every night at ' . $schedule['time'] . ' site time (' . $schedule['timezone'] . '), plus this site\'s ' . $schedule['offset_minutes'] . ' minutes' . ($schedule['next_run'] ? ': next at ' . $schedule['next_run'] : '') . '.' . ($status['dry_run'] ? ' For now each run is a dry run: it backs up and lists the updates, but changes nothing.' : '')
+            : 'Turned off for this site in wp-config.php (SITE_MCP_AUTO_UPDATES). The nightly audits still run.';
+        ?>
+        <section class="smcp-card" id="smcp-updates">
+            <div class="smcp-card__head">
+                <h2>Nightly updates <span class="smcp-pill smcp-pill--<?php echo $status['enabled'] ? 'ok' : 'bad'; ?>"><span class="smcp-dot"></span><?php echo $status['enabled'] ? 'On' : 'Off'; ?></span></h2>
+                <p>The site backs itself up and updates its plugins one at a time, checking the key pages after each and putting back any update that breaks them. Claude can show the last run and change exclusions and holds.</p>
+            </div>
+            <p class="smcp-hint"><?php echo esc_html($line); ?></p>
+            <form class="smcp-add" method="post" action="<?php echo $form; ?>">
+                <?php wp_nonce_field('site_mcp_updates_time'); ?>
+                <input type="hidden" name="action" value="site_mcp_updates_time">
+                <label for="smcp-updates-time">Run time</label>
+                <div class="smcp-add__row">
+                    <input id="smcp-updates-time" type="time" name="updates_time" value="<?php echo esc_attr($schedule['time']); ?>" required>
+                    <button class="smcp-btn smcp-btn--primary">Save</button>
+                </div>
+            </form>
+        </section>
         <?php
     }
 
@@ -1094,6 +1138,7 @@ class Site_MCP_Admin
             <?php self::health_card($form); ?>
             <?php self::builtins_card($form); ?>
             <?php self::hub_card($form); ?>
+            <?php self::updates_card($form); ?>
             <?php self::share_card($form); ?>
             <?php self::ai_crawlers_card($form); ?>
             <?php self::llms_card($form); ?>
