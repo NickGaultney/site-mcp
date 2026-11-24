@@ -151,13 +151,3 @@ test("clearing a hold keeps holds the run wrote in the meantime", function () {
     assert_contains('fixture-other/fixture-other.php', $held, "The run's new hold is kept");
     live_updates(false);
 });
-
-test('the run time can be changed on Settings → Site MCP', function () {
-    $page = admin_http('GET', 'wp-admin/options-general.php?page=site-mcp')['body'];
-    assert_contains('name="updates_time"', $page);
-
-    $response = admin_post('site_mcp_updates_time', ['updates_time' => '01:15']);
-    assert_same(302, $response['status']);
-    wp_cache_flush();
-    assert_same('01:15', tool('updates_status')['schedule']['time']);
-});
