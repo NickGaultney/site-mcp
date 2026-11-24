@@ -180,6 +180,7 @@ class Site_MCP_Updates
             self::unlock();
         }
         self::log($run, [], 'ok', $run['dry_run'] ? 'Started a dry run: the site is backed up and the updates are listed, but nothing is changed.' : 'Started the update run.');
+        Site_MCP_Hub::report(self::report($run), false);
         self::work();
         return true;
     }
@@ -237,6 +238,7 @@ class Site_MCP_Updates
             self::continue_soon($run);
         } else {
             wp_unschedule_hook(self::WORK);
+            Site_MCP_Hub::report(self::report($run)); // The run finished in this request.
         }
     }
 
@@ -396,6 +398,33 @@ class Site_MCP_Updates
         $run['message'] = $message;
         self::log($run, ['step' => 'report'], empty($run['failed']) ? 'ok' : 'error', $message);
         return $message;
+    }
+
+    /**
+     * The run as the hub's report has it: results and versions, with no
+     * secrets (the run's key) and no download addresses.
+     */
+    private static function report(array $run)
+    {
+        $time = fn ($t) => isset($t) ? gmdate('Y-m-d\TH:i:s\Z', (int) $t) : null;
+        $pick = fn (array $list, array $keys) => array_map(fn ($item) => array_intersect_key($item, array_flip($keys)), $list);
+        return [
+            'versions' => ['site_mcp' => SITE_MCP_VERSION, 'wordpress' => get_bloginfo('version'), 'php' => PHP_VERSION],
+            'run'      => array_filter([
+                'id'       => $run['id'],
+                'trigger'  => $run['trigger'],
+                'dry_run'  => (bool) $run['dry_run'],
+                'status'   => $run['status'],
+                'started'  => $time($run['started']),
+                'finished' => $time($run['finished'] ?? null),
+                'message'  => $run['message'] ?? null,
+                'failed'   => $run['failed'] ?? null,
+            ], fn ($v) => $v !== null) + [
+                'items'   => $pick($run['items'], ['kind', 'item', 'name', 'from', 'to', 'status', 'message']),
+                'skipped' => $pick($run['skipped'], ['kind', 'item', 'name', 'from', 'to', 'reason']),
+            ],
+            'held'     => [], // Items held back after breaking the site (ticket 08).
+        ];
     }
 
     /* ---------- What can be updated ---------- */
