@@ -85,7 +85,8 @@ rm -f "$index"
 mkdir "$public/wp-content/plugins/site-mcp"
 git -C "$repo" archive "$tree" | tar -x -C "$public/wp-content/plugins/site-mcp"
 
-PHP_CLI_SERVER_WORKERS=4 php -S "127.0.0.1:$port" -t "$public" "$tests/lib/router.php" > "$state/server.log" 2>&1 &
+# opcache re-checks files on every request, so the server sees a file a test (or an update) has just changed.
+PHP_CLI_SERVER_WORKERS=4 php -d opcache.revalidate_freq=0 -S "127.0.0.1:$port" -t "$public" "$tests/lib/router.php" > "$state/server.log" 2>&1 &
 server_pid=$!
 echo "$server_pid" > "$state/server.pid"
 for _ in $(seq 50); do
