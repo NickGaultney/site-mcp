@@ -4,7 +4,15 @@ defined('ABSPATH') || exit;
 /* The Security tab on Site Check, and the security checks that look at the site's own settings and accounts. */
 
 add_action('site_mcp_site_check_tabs', function () {
-    Site_MCP_Site_Check::tab('security', ['label' => 'Security', 'order' => 40, 'section' => 'security']);
+    Site_MCP_Site_Check::tab('security', [
+        'label'   => 'Security',
+        'order'   => 40,
+        'section' => 'security',
+        'render'  => function ($key) {
+            Site_MCP_Site_Check::findings('security', $key);
+            Site_MCP_Vulnerabilities::credit_card();
+        },
+    ]);
 });
 
 add_action('site_mcp_register_audits', function () {

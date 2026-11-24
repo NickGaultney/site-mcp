@@ -141,7 +141,8 @@ test("a check that couldn't run isn't taken as fixed", function () {
     update_option('site_mcp_tests_unreachable', true);
     Site_MCP_Audit::after_update_run();
     nightly_audits();
-    assert_same(['test_exposed_backup'], audit_section(hub_site()['report'], 'security')['unknown']);
+    // The vulnerability check couldn't run either: the test hub has no Wordfence data in this file.
+    assert_same(['vulnerabilities', 'test_exposed_backup'], audit_section(hub_site()['report'], 'security')['unknown']);
     assert_same(['security_critical test_backup_downloadable'], hub_problems(), 'still open');
 });
 
