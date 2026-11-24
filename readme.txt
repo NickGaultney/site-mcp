@@ -67,7 +67,7 @@ Each tool checks the signed-in person's own capabilities, and every change is re
 * `SITE_MCP_DISABLE_UPDATES`: turns off update checks. Otherwise new releases install themselves.
 * `SITE_MCP_SHARE`: `true` or `false` turns sharing improvements on or off and locks the setting on Settings → Site MCP.
 * `SITE_MCP_SHARE_URL`: where shared improvements go, instead of https://standards.gauws.com.
-* `SITE_MCP_HUB_URL`: the hub the site registers with for status reporting (Settings → Site MCP, Hub connection). By default the same place as `SITE_MCP_SHARE_URL`.
+* `SITE_MCP_HUB_URL`: the hub the site registers with for status reporting (Settings → Site MCP, Hub connection). By default the same place as `SITE_MCP_SHARE_URL`. Once the hub approves the site, it wakes it every 10 minutes (every minute during an update run) through `site-mcp/v1/tick`, so scheduled work doesn't wait for visitors; without the hub, WP-Cron runs it.
 * `SITE_MCP_ALERT_EMAIL`: who to email when the site strains its server, overriding the Alert email setting on Settings → Site MCP and locking it so it can't be changed from the dashboard. Several addresses can be separated by commas, and `''` turns the emails off; the checks still show on the settings page.
 
 == Frequently Asked Questions ==
