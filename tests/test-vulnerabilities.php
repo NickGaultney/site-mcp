@@ -93,6 +93,18 @@ test('a vulnerable plugin, theme and WordPress version are each a critical findi
     assert_same(3, $report['counts']['critical']);
 });
 
+test('the nightly audit summary sends each vulnerable item to the hub, by name and version only, as a vulnerable problem', function () {
+    Site_MCP_Hub::report(['versions' => Site_MCP_Hub::versions(), 'audits' => Site_MCP_Audit::summary()]); // as the nightly audits do
+    $fleet = hub_admin('GET', '/v1/admin/fleet');
+    $problems = [];
+    foreach ($fleet[0]['problems'] as $p) {
+        $problems[$p['item']] = [$p['kind'], $p['detail']];
+    }
+    assert_same(['vulnerable', 'Fixture Gallery 2.2 has a known vulnerability'], $problems['vulnerable_plugin_fixture-gallery'] ?? null);
+    assert_same('vulnerable', $problems['vulnerable_core'][0] ?? null);
+    assert_same('vulnerable', $problems['vulnerable_theme_twentytwentythree'][0] ?? null);
+});
+
 test('the Security tab shows the findings with links to their records, and credits Wordfence and the copyright holders', function () {
     $page = admin_http('GET', 'wp-admin/admin.php?page=site-mcp-check&tab=security');
     assert_same(200, $page['status']);
