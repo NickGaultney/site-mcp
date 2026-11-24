@@ -419,6 +419,9 @@ class Site_MCP_Updates
     private static function process(array $run, array &$item)
     {
         $change = $item['from'] !== '' ? "from {$item['from']} to {$item['to']}" : "to {$item['to']}";
+        if (!isset($run['fingerprint']['pages'])) {
+            return ['would_update', "Would update {$item['name']} $change."]; // A run started before the layout check existed.
+        }
         $item['check'] = Site_MCP_Fingerprint::check($run['fingerprint']);
         $check = $item['check'] ? ' The layout check would flag: ' . implode(' ', array_column($item['check'], 'message')) : ' The layout check passes.';
         return ['would_update', "Would update {$item['name']} $change.$check"];

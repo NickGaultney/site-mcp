@@ -102,7 +102,7 @@ test('a tick carries a stalled update run on, and tells the hub while one is in 
     delete_option('site_mcp_tick');
     $reply = hub_wake();
     assert_same(true, $reply['running']);
-    assert_same(['done', 'pending', 'pending', 'pending'], array_column(Site_MCP_Updates::run()['steps'], 'status'));
+    assert_same(['done', 'pending', 'pending', 'pending', 'pending'], array_column(Site_MCP_Updates::run()['steps'], 'status'));
 
     delete_option(Site_MCP_Updates::LOCK);
     delete_option('site_mcp_tick');
