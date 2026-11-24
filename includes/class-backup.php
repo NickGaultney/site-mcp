@@ -5,12 +5,15 @@ defined('ABSPATH') || exit;
  * Backups on the site's own server: the whole database, plus the themes,
  * plugins and must-use plugins folders. Uploads are left out (a theme switch
  * never touches them, and they are often gigabytes). Made automatically
- * before every theme switch, or on request. Kept outside the web root,
- * beside the version history; the newest few are kept.
+ * before every theme switch, before each nightly update run, or on request.
+ * Kept outside the web root, beside the version history. The newest few are
+ * kept, and nightly ones are counted on their own so a week of them never
+ * pushes out the backup made before a theme switch.
  */
 class Site_MCP_Backup
 {
     const KEEP = 5;
+    const KEEP_NIGHTLY = 3;
     const ID = '/^\d{8}-\d{6}-[a-z0-9]{8}$/';
 
     /** The backups folder: SITE_MCP_BACKUP_DIR, else beside the web root, else a hidden folder in wp-content. */
@@ -31,8 +34,8 @@ class Site_MCP_Backup
         return $dir;
     }
 
-    /** Makes a backup and returns its manifest. Throws if the database couldn't be saved. */
-    public static function create($reason)
+    /** Makes a backup and returns its manifest. Throws if the database couldn't be saved. $nightly marks one made by the nightly update run. */
+    public static function create($reason, $nightly = false)
     {
         if (function_exists('set_time_limit')) {
             @set_time_limit(0);
@@ -61,6 +64,7 @@ class Site_MCP_Backup
             'created'        => time(),
             'created_ms'     => (int) (microtime(true) * 1000),
             'reason'         => (string) $reason,
+            'nightly'        => (bool) $nightly,
             'by'             => $user->exists() ? $user->display_name : 'Site MCP',
             'site'           => home_url('/'),
             'wordpress'      => get_bloginfo('version'),
@@ -107,7 +111,10 @@ class Site_MCP_Backup
 
     private static function prune()
     {
-        foreach (array_slice(self::all(), self::KEEP) as $old) {
+        $all = self::all();
+        $nightly = array_filter($all, fn ($m) => !empty($m['nightly']));
+        $others = array_diff_key($all, $nightly);
+        foreach (array_merge(array_slice($nightly, self::KEEP_NIGHTLY), array_slice($others, self::KEEP)) as $old) {
             self::remove(self::dir() . '/' . $old['id']);
         }
     }

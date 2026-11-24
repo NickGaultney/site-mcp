@@ -33,4 +33,20 @@ add_action('site_mcp_register_tools', function () {
             return $reports(Site_MCP_Audit::run(isset($args['section']) && $args['section'] !== '' ? $args['section'] : null), $args);
         },
     ]);
+
+    Site_MCP_Tools::add('security_fix', [
+        'group'       => 'audits',
+        'cap'         => 'manage_options',
+        'description' => 'Apply a one-click fix named in a Site Check finding\'s "fix" (from audit_get), or undo one with undo: true. The fixes: disable_file_editing (turns off the theme and plugin code editors in wp-admin; Site MCP\'s theme and feature tools keep working), block_user_enumeration (stops logged-out visitors finding usernames through ?author= links, the REST API\'s user list and the users sitemap), disable_xmlrpc (xmlrpc.php refuses every request; Jetpack needs it) and security_headers (adds headers that stop browsers guessing file types, other sites framing pages, and full addresses leaking to other sites). Each is a Site MCP setting, so it can be undone; audit_get lists the ones that are on under fixes_applied. The section is checked again afterwards, and the result says what was done.',
+        'properties'  => [
+            'fix'  => ['type' => 'string', 'description' => 'The fix ID.'],
+            'undo' => ['type' => 'boolean', 'description' => 'True to undo the fix instead.'],
+        ],
+        'required'    => ['fix'],
+        'run'         => function ($args) {
+            $undo = !empty($args['undo']);
+            $message = $undo ? Site_MCP_Audit::undo_fix($args['fix']) : Site_MCP_Audit::apply_fix($args['fix']);
+            return ['message' => $message, 'fix' => $args['fix'], 'undone' => $undo];
+        },
+    ]);
 });

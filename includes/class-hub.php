@@ -13,12 +13,32 @@ defined('ABSPATH') || exit;
  * only the token's hash, and accepts the site once the maintainer approves
  * it. If the hub can't be reached, the site tries again every hour (on the
  * health check) and carries on without it meanwhile.
+ *
+ * Once approved, the hub wakes the site every 10 minutes (every minute while
+ * a run is in progress) by calling the tick endpoint, which runs whatever
+ * scheduled work is due, so it doesn't wait for a visitor. The hub sends a
+ * wake key, a second secret it issues at registration and keeps so it can
+ * send it. The key can only make due work run early, so it is not the token.
+ * Without the hub, WP-Cron runs the same work when the site gets visits.
+ *
+ * Each update run reports to the hub when it starts (so the hub wakes the
+ * site every minute while it runs) and when it ends. A run's final report
+ * is kept until the hub has it: if the hub can't be reached, or hasn't
+ * approved the site yet, the hourly check and the next run send it.
  */
 class Site_MCP_Hub
 {
     const OPTION = 'site_mcp_hub';
     /** Runs once, straight after activation, so the site registers without waiting for the hourly check. */
     const HOOK = 'site_mcp_hub_sync';
+    /** Finished runs' reports the hub doesn't have yet, oldest first. */
+    const REPORTS = 'site_mcp_hub_reports';
+    /** How many unsent reports are kept. Older ones are dropped: the hub only needs the latest. */
+    const KEEP_REPORTS = 5;
+    /** When the last tick ran (autoload off). */
+    const TICKED = 'site_mcp_tick';
+    /** Ticks closer together than this run nothing. The hub wakes a site at most once a minute. */
+    const TICK_GAP = 30;
 
     /** The hub. SITE_MCP_HUB_URL in wp-config.php points it elsewhere; otherwise it's where sharing goes. */
     public static function url()
@@ -30,6 +50,7 @@ class Site_MCP_Hub
     {
         add_action(self::HOOK, [__CLASS__, 'sync']);
         add_action(Site_MCP_Health::HOOK, [__CLASS__, 'sync']);
+        add_action('rest_api_init', [__CLASS__, 'routes']);
     }
 
     public static function activate()
@@ -46,7 +67,7 @@ class Site_MCP_Hub
 
     private static function state()
     {
-        return (array) get_option(self::OPTION, []) + ['site_id' => '', 'token' => '', 'approved' => false, 'reached' => 0, 'tried' => 0, 'error' => ''];
+        return (array) get_option(self::OPTION, []) + ['site_id' => '', 'token' => '', 'wake_key' => '', 'approved' => false, 'reached' => 0, 'tried' => 0, 'error' => ''];
     }
 
     private static function save(array $state)
@@ -85,12 +106,14 @@ class Site_MCP_Hub
             if ($s['token'] !== '') {
                 [$code, $data] = self::request('GET', '/v1/status/site');
                 if ($code === 401) {
-                    $s['site_id'] = $s['token'] = '';
+                    $s['site_id'] = $s['token'] = $s['wake_key'] = '';
                     $s['approved'] = false;
                 } elseif ($code !== 200) {
                     throw new Site_MCP_Error('The hub answered with an error: ' . ($data['error'] ?? "HTTP $code"));
                 } else {
                     $s['approved'] = !empty($data['approved']);
+                    // Sites registered before the hub woke them get their wake key here.
+                    $s['wake_key'] = (string) ($data['wake_key'] ?? '') ?: $s['wake_key'];
                 }
             }
             if ($s['token'] === '') {
@@ -102,7 +125,84 @@ class Site_MCP_Hub
             $s['error'] = $e->getMessage();
         }
         self::save($s);
+        if ($s['approved']) {
+            self::send_reports();
+        }
         return self::status();
+    }
+
+    /**
+     * Sends a run's report to the hub. A finished run's report ($keep) is
+     * kept until the hub has it; one sent as a run starts is only worth
+     * sending now. Reports kept from before go first, so the hub gets them
+     * in order. Never throws.
+     */
+    public static function report(array $report, $keep = true)
+    {
+        if ($keep) {
+            $queue = self::queued();
+            $queue[] = $report + ['kept' => time()];
+            update_option(self::REPORTS, array_slice($queue, -self::KEEP_REPORTS), false);
+        }
+        $error = self::send_reports();
+        if ($error === null && !$keep && self::token() !== '') {
+            try {
+                self::request('POST', '/v1/status/report', $report);
+            } catch (Site_MCP_Error $e) {
+                // The run's final report is the one that matters, and it's kept.
+            }
+        }
+        if ($error !== null && $keep) {
+            self::log($report, 'error', "Couldn't send the report of update run {$report['run']['id']} to the hub: $error It's kept, and sent with the hourly check or the next run.");
+        }
+    }
+
+    /** The kept reports, oldest first. */
+    private static function queued()
+    {
+        wp_cache_delete(self::REPORTS, 'options');
+        $queue = get_option(self::REPORTS, []);
+        return is_array($queue) ? array_values($queue) : [];
+    }
+
+    /**
+     * Sends the kept reports, oldest first, stopping at the first the hub
+     * doesn't take. Returns null when none are left, or why one wasn't sent.
+     */
+    private static function send_reports()
+    {
+        $queue = self::queued();
+        while ($queue) {
+            if (self::token() === '') {
+                return "This site hasn't registered with the hub yet.";
+            }
+            $report = $queue[0];
+            $kept = (int) ($report['kept'] ?? 0);
+            unset($report['kept']);
+            try {
+                [$code, $data] = self::request('POST', '/v1/status/report', $report);
+            } catch (Site_MCP_Error $e) {
+                return $e->getMessage() . '.';
+            }
+            if ($code === 401 || $code === 403 || $code >= 500) {
+                // Re-registering (401) or approval (403) comes from the hourly check.
+                return 'The hub answered: ' . ($data['error'] ?? "HTTP $code") . '.';
+            }
+            array_shift($queue);
+            update_option(self::REPORTS, $queue, false);
+            $run = $report['run']['id'];
+            if ($code === 200) {
+                self::log($report, 'ok', "Sent the report of update run $run to the hub." . ($kept && time() - $kept > MINUTE_IN_SECONDS ? ' It was kept since ' . wp_date('Y-m-d H:i', $kept) . '.' : ''));
+            } else {
+                self::log($report, 'error', "The hub refused the report of update run $run, so it was dropped: " . ($data['error'] ?? "HTTP $code"));
+            }
+        }
+        return null;
+    }
+
+    private static function log(array $report, $status, $message)
+    {
+        Site_MCP_Log::add('hub_report', ['from' => Site_MCP_Updates::FROM, 'run' => $report['run']['id']], $status, $message);
     }
 
     private static function register()
@@ -116,7 +216,81 @@ class Site_MCP_Hub
         if ($code !== 201 || empty($data['site_id']) || empty($data['token'])) {
             throw new Site_MCP_Error('The hub did not register this site: ' . ($data['error'] ?? "HTTP $code"));
         }
-        return ['site_id' => (string) $data['site_id'], 'token' => (string) $data['token'], 'approved' => !empty($data['approved'])];
+        return ['site_id' => (string) $data['site_id'], 'token' => (string) $data['token'], 'wake_key' => (string) ($data['wake_key'] ?? ''), 'approved' => !empty($data['approved'])];
+    }
+
+    public static function routes()
+    {
+        register_rest_route('site-mcp/v1', '/tick', [
+            'methods'             => 'POST',
+            'callback'            => [__CLASS__, 'tick'],
+            'permission_callback' => function (WP_REST_Request $request) {
+                $wake = (string) self::state()['wake_key'];
+                $key = $request->get_param('key');
+                if ($wake === '' || !is_string($key) || !hash_equals($wake, $key)) {
+                    return new WP_Error('site_mcp_wake_key', 'Only the Site MCP hub can wake this site.', ['status' => 401]);
+                }
+                return true;
+            },
+        ]);
+    }
+
+    /**
+     * The hub's wake-up: runs the WP-Cron events that are due (as wp-cron.php
+     * would, which some hosts block), then Site MCP's own due work (the
+     * site_mcp_tick action). Answers whether a run is in progress, so the hub
+     * knows to come back in a minute rather than ten.
+     */
+    public static function tick()
+    {
+        $last = (int) get_option(self::TICKED, 0);
+        $ran = time() - $last >= self::TICK_GAP;
+        $events = 0;
+        if ($ran) {
+            update_option(self::TICKED, time(), false);
+            ignore_user_abort(true);
+            $events = self::run_due_cron();
+            /** Site MCP's scheduled work that should carry on whenever the hub wakes the site. */
+            do_action('site_mcp_tick');
+        }
+        /** Whether a run is in progress, so the hub wakes the site every minute until it's over. */
+        $running = (bool) apply_filters('site_mcp_tick_running', false);
+        return ['ran' => $ran, 'events' => $events, 'running' => $running];
+    }
+
+    /**
+     * Runs the WP-Cron events that are due, the way wp-cron.php does, and
+     * returns how many ran. Skips them while another cron run holds the lock.
+     */
+    private static function run_due_cron()
+    {
+        if (!defined('DOING_CRON')) {
+            define('DOING_CRON', true);
+        }
+        $locked = (float) get_transient('doing_cron');
+        if ($locked && $locked + WP_CRON_LOCK_TIMEOUT > microtime(true)) {
+            return 0;
+        }
+        $lock = sprintf('%.22F', microtime(true));
+        set_transient('doing_cron', $lock);
+        $count = 0;
+        foreach (wp_get_ready_cron_jobs() as $timestamp => $hooks) {
+            foreach ($hooks as $hook => $events) {
+                foreach ($events as $event) {
+                    if ($event['schedule']) {
+                        wp_reschedule_event($timestamp, $event['schedule'], $hook, $event['args']);
+                    }
+                    wp_unschedule_event($timestamp, $hook, $event['args']);
+                    do_action_ref_array($hook, $event['args']);
+                    $count++;
+                    if (get_transient('doing_cron') !== $lock) {
+                        return $count; // Another cron run took over.
+                    }
+                }
+            }
+        }
+        delete_transient('doing_cron');
+        return $count;
     }
 
     /**

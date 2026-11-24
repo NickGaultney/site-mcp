@@ -3,13 +3,15 @@
  * The fake update source, served by router.php under /_updates/. It answers
  * WordPress.org's update-check API from the fixture versions tests publish
  * (see fixtures.php), laid out as updates/plugins/<slug>/<version>.zip next to
- * the site's public folder. Core and themes never have updates (yet).
+ * the site's public folder. Themes work the same way (updates/themes/), and
+ * core offers the highest version in updates/core/. Translations never have
+ * updates (yet).
  */
 $updates = dirname($_SERVER['DOCUMENT_ROOT']) . '/updates/';
 $base = 'http://' . $_SERVER['HTTP_HOST'] . '/_updates/';
 $route = substr($path, strlen('/_updates/'));
 
-if (preg_match('#^plugins/([a-z0-9_-]+)/([^/]+)\.zip$#', $route, $m) && is_file($file = $updates . "plugins/$m[1]/$m[2].zip")) {
+if (preg_match('#^(plugins|themes|core)/([a-z0-9_-]+/)?([^/]+)\.zip$#', $route, $m) && is_file($file = $updates . "$m[1]/$m[2]$m[3].zip")) {
     header('Content-Type: application/zip');
     header('Content-Length: ' . filesize($file));
     readfile($file);
@@ -17,16 +19,24 @@ if (preg_match('#^plugins/([a-z0-9_-]+)/([^/]+)\.zip$#', $route, $m) && is_file(
 }
 
 header('Content-Type: application/json');
+
+/** The versions published in a folder of the fake source, lowest first. */
+function site_mcp_tests_versions($dir)
+{
+    $versions = array_map(fn ($zip) => basename($zip, '.zip'), glob($dir . '/*.zip') ?: []);
+    usort($versions, 'version_compare');
+    return $versions;
+}
+
 if (str_starts_with($route, 'plugins/update-check/')) {
     $sent = json_decode($_POST['plugins'] ?? '', true);
     $out = ['plugins' => [], 'no_update' => [], 'translations' => []];
     foreach ($sent['plugins'] ?? [] as $plugin => $data) {
         $slug = dirname($plugin);
-        $versions = array_map(fn ($zip) => basename($zip, '.zip'), glob($updates . "plugins/$slug/*.zip") ?: []);
+        $versions = site_mcp_tests_versions($updates . "plugins/$slug");
         if ($slug === '.' || !$versions) {
             continue;
         }
-        usort($versions, 'version_compare');
         $latest = end($versions);
         $item = [
             'id'          => "site-mcp-tests/$slug",
@@ -45,9 +55,38 @@ if (str_starts_with($route, 'plugins/update-check/')) {
     }
     echo json_encode($out);
 } elseif (str_starts_with($route, 'themes/update-check/')) {
-    echo json_encode(['themes' => (object) [], 'no_update' => (object) [], 'translations' => []]);
+    $sent = json_decode($_POST['themes'] ?? '', true);
+    $out = ['themes' => [], 'no_update' => [], 'translations' => []];
+    foreach ($sent['themes'] ?? [] as $theme => $data) {
+        $versions = site_mcp_tests_versions($updates . "themes/$theme");
+        if (!$versions) {
+            continue;
+        }
+        $latest = end($versions);
+        $item = ['theme' => $theme, 'new_version' => $latest, 'url' => $base . "themes/$theme/", 'package' => $base . "themes/$theme/$latest.zip", 'requires' => '', 'requires_php' => ''];
+        $out[version_compare($latest, $data['Version'] ?? '0', '>') ? 'themes' : 'no_update'][$theme] = $item;
+    }
+    echo json_encode(['themes' => (object) $out['themes'], 'no_update' => (object) $out['no_update'], 'translations' => []]);
 } elseif (str_starts_with($route, 'core/version-check/')) {
-    echo json_encode(['offers' => [], 'translations' => []]);
+    $versions = site_mcp_tests_versions($updates . 'core');
+    $latest = end($versions);
+    $offers = [];
+    if ($latest && version_compare($latest, $_GET['version'] ?? '0', '>')) {
+        $package = $base . "core/$latest.zip";
+        $offers[] = [
+            'response'        => 'upgrade',
+            'download'        => $package,
+            'locale'          => 'en_US',
+            'packages'        => ['full' => $package, 'no_content' => '', 'new_bundled' => '', 'partial' => '', 'rollback' => ''],
+            'current'         => $latest,
+            'version'         => $latest,
+            'php_version'     => '7.4',
+            'mysql_version'   => '5.5.5',
+            'new_bundled'     => '',
+            'partial_version' => '',
+        ];
+    }
+    echo json_encode(['offers' => $offers, 'translations' => []]);
 } else {
     http_response_code(404);
     echo json_encode(['error' => "The fake update source has nothing at $route"]);

@@ -33,6 +33,7 @@
 .smcpc-top { margin: 0; }
 .smcpc-top li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid #f0f0f1; }
 .smcpc-top li:first-child { border-top: 0; }
+.smcpc-applied li { justify-content: space-between; max-width: 75ch; }
 .smcpc-actions { margin-top: 12px; }
 .smcpc-ask summary, .smcpc-passed summary { cursor: pointer; color: var(--c-accent); }
 .smcpc-ask textarea { display: block; width: 100%; max-width: 75ch; margin-bottom: 6px; font-size: 13px; }
