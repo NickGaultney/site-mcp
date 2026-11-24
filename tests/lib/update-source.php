@@ -6,6 +6,9 @@
  * the site's public folder. Themes work the same way (updates/themes/), and
  * core offers the highest version in updates/core/. Translations never have
  * updates (yet).
+ *
+ * /_updates/wordfence is the test hub's Wordfence Intelligence feed:
+ * updates/wordfence.json, written by publish_vulnerabilities().
  */
 $updates = dirname($_SERVER['DOCUMENT_ROOT']) . '/updates/';
 $base = 'http://' . $_SERVER['HTTP_HOST'] . '/_updates/';
@@ -19,6 +22,19 @@ if (preg_match('#^(plugins|themes|core)/([a-z0-9_-]+/)?([^/]+)\.zip$#', $route, 
 }
 
 header('Content-Type: application/json');
+
+if ($route === 'wordfence') {
+    if (($_SERVER['HTTP_AUTHORIZATION'] ?? '') !== 'Bearer test-wordfence-key') {
+        http_response_code(401);
+        echo '{"errors":[{"status":401,"detail":"API key must be supplied using a Bearer token."}]}';
+    } elseif (!is_file($updates . 'wordfence.json')) {
+        http_response_code(404);
+        echo '{"errors":[{"status":404}]}';
+    } else {
+        readfile($updates . 'wordfence.json');
+    }
+    return;
+}
 
 /** The versions published in a folder of the fake source, lowest first. */
 function site_mcp_tests_versions($dir)

@@ -79,11 +79,16 @@ mkdir -p "$state/hub"
 hub_port=$(free_port)
 hub_url="http://127.0.0.1:$hub_port"
 hub_token=$(head -c 12 /dev/urandom | base64 | tr -d '/+=')
+# The site's address, chosen now because the hub needs it for its vulnerability feed.
+port=$(free_port)
+url="http://127.0.0.1:$port"
 # INBOX_WAKE=off: the hub doesn't wake the site on its own schedule, so wake-ups never land in the middle
 # of a test. Tests that need one ask for it (POST /v1/admin/fleet/<id>/wake, see tests/test-tick.php).
+# The hub's Wordfence feed is the fake update source's (publish_vulnerabilities() in tests/lib/fixtures.php).
 start_hub() {
     rm -rf "$state/hub/data"
     INBOX_WAKE=off INBOX_ADMIN_TOKEN="$hub_token" INBOX_DATA_DIR="$state/hub/data" INBOX_LISTEN_ADDR="127.0.0.1:$hub_port" \
+        INBOX_WORDFENCE_KEY=test-wordfence-key INBOX_WORDFENCE_URL="$url/_updates/wordfence" \
         "$state/hub/site-mcp-inbox" serve >> "$state/hub/hub.log" 2>&1 &
     hub_pid=$!
     echo "$hub_pid" > "$state/hub.pid"
@@ -101,8 +106,6 @@ start_hub
 echo "Building the test site in $state..."
 rm -rf "$public" "$state/snapshot" "$state/updates" "$state/theme-history" "$state/site-backups" "$state/mail.jsonl"
 cp -a "$cache/wordpress" "$public"
-port=$(free_port)
-url="http://127.0.0.1:$port"
 
 sql -e "DROP DATABASE IF EXISTS \`$db\`; CREATE DATABASE \`$db\`;"
 wp config create --dbname="$db" --dbuser="$dbuser" --dbpass="$dbpass" --dbhost=localhost --skip-check --extra-php <<PHP

@@ -32,6 +32,7 @@ require SITE_MCP_DIR . 'class-robots.php';
 require SITE_MCP_DIR . 'class-audit.php';
 require SITE_MCP_DIR . 'class-site-check.php';
 require SITE_MCP_DIR . 'class-hardening.php';
+require SITE_MCP_DIR . 'class-vulnerabilities.php';
 require SITE_MCP_DIR . 'class-llms.php';
 require SITE_MCP_DIR . 'class-updates.php';
 require_once SITE_MCP_DIR . 'class-preview.php'; // The must-use preview loader may have loaded it already.
