@@ -893,8 +893,32 @@ class Site_MCP_Updates
                 'items'   => array_map(fn ($item) => array_intersect_key($item, array_flip(['kind', 'item', 'name', 'from', 'to', 'status', 'message'])) + (empty($item['check']) ? [] : ['check' => $pick($item['check'], ['page', 'signal', 'message'])]), $run['items']),
                 'skipped' => $pick($run['skipped'], ['kind', 'item', 'name', 'from', 'to', 'reason']),
             ],
-            'held'     => array_map(fn ($hold) => ['kind' => $hold['kind'], 'item' => $hold['item'], 'name' => $hold['name'], 'version' => $hold['version'], 'since' => $time($hold['since']), 'attempts' => (int) $hold['attempts'], 'message' => $hold['message']], array_values(self::holds())),
+            'held'     => array_map(fn ($hold) => ['kind' => $hold['kind'], 'item' => $hold['item'], 'name' => $hold['name'], 'version' => $hold['version'], 'since' => $time($hold['since']), 'attempts' => (int) $hold['attempts'], 'message' => $hold['message']] + array_filter(['installed' => self::installed_version($hold)]), array_values(self::holds())),
         ];
+    }
+
+    /**
+     * The version of a held item the site runs now, read from its files, or ''.
+     * The hub looks it up in its vulnerability data, so a held plugin whose
+     * old version is vulnerable gets a daily reminder.
+     */
+    private static function installed_version(array $hold)
+    {
+        switch ($hold['kind']) {
+            case 'plugin':
+                $file = WP_PLUGIN_DIR . '/' . $hold['item'];
+                if (!is_file($file)) {
+                    return '';
+                }
+                require_once ABSPATH . 'wp-admin/includes/plugin.php';
+                return (string) get_plugin_data($file, false, false)['Version'];
+            case 'theme':
+                $theme = wp_get_theme($hold['item']);
+                return $theme->exists() ? (string) $theme->get('Version') : '';
+            case 'core':
+                return (string) get_bloginfo('version');
+        }
+        return '';
     }
 
     /* ---------- What can be updated ---------- */
