@@ -1,0 +1,128 @@
+<?php
+/* Live update runs: holds for items that fail, retries on the next runs, and a rollback that doesn't fix the site. */
+
+/** The site's entry in the hub's fleet list (what `site-mcp-inbox fleet` shows). */
+function hub_site()
+{
+    $fleet = hub_admin('GET', '/v1/admin/fleet');
+    assert_same(1, count($fleet), 'one registration');
+    return $fleet[0];
+}
+
+/** The hold of an item, as updates_status shows it, or null. */
+function held($file)
+{
+    return array_column(tool('updates_status')['held'], null, 'item')[$file] ?? null;
+}
+
+test('a held item is tried again in the next two runs, then stays held until the hold is cleared', function () {
+    live_updates();
+    publish_plugin('fixture-flaky', '1.0', signup('flaky_signup'));
+    install_plugin('fixture-flaky', '1.0');
+    publish_plugin('fixture-flaky', '2.0');
+    shortcode_page('Flaky', '<!-- wp:shortcode -->[flaky_signup]<!-- /wp:shortcode -->');
+    plugin_updates();
+    $file = 'fixture-flaky/fixture-flaky.php';
+
+    $first = live_run();
+    assert_same('rolled_back', run_item($first, $file)['status'], run_item($first, $file)['message']);
+    assert_contains('tried again in the next run (it has failed 1 of 3 tries)', run_item($first, $file)['message']);
+    $since = held($file)['since'];
+
+    $second = live_run();
+    assert_same('rolled_back', run_item($second, $file)['status'], 'Tried again in the next run');
+    assert_same(2, held($file)['attempts'], 'The count carries over from the run before');
+    assert_same($since, held($file)['since'], 'Held since the first failure');
+
+    $third = live_run();
+    assert_same(3, held($file)['attempts']);
+    assert_contains('failed 3 runs in a row, so it stays held until the hold is cleared', run_item($third, $file)['message']);
+
+    $fourth = live_run();
+    assert_true(!in_array($file, array_column($fourth['items'], 'item'), true), 'Not tried a fourth time');
+    $reason = array_column($fourth['skipped'], 'reason', 'item')[$file] ?? '';
+    assert_contains('Held since', $reason);
+    assert_contains('failed 3 runs in a row', $reason);
+    assert_same(3, held($file)['attempts']);
+    assert_same('1.0', plugin_version($file));
+});
+
+test("a held item whose author ships a fix is updated on its next try, and isn't held any more", function () {
+    publish_plugin('fixture-fixed', '1.0', signup('fixed_signup'));
+    install_plugin('fixture-fixed', '1.0');
+    publish_plugin('fixture-fixed', '2.0');
+    shortcode_page('Fixed', '<!-- wp:shortcode -->[fixed_signup]<!-- /wp:shortcode -->');
+    plugin_updates();
+    $file = 'fixture-fixed/fixture-fixed.php';
+    assert_same('rolled_back', run_item(live_run(), $file)['status']);
+    assert_same(1, held($file)['attempts']);
+
+    publish_plugin('fixture-fixed', '2.1', signup('fixed_signup'));
+    plugin_updates();
+    $item = run_item(live_run(), $file);
+
+    assert_same(['updated', '2.1'], [$item['status'], $item['to']], $item['message']);
+    assert_contains("isn't any more", $item['message']);
+    assert_same(null, held($file));
+    assert_same('2.1', plugin_version($file));
+});
+
+test('a hold is dropped once the item has no update waiting', function () {
+    publish_plugin('fixture-manual', '1.0', signup('manual_signup'));
+    install_plugin('fixture-manual', '1.0');
+    publish_plugin('fixture-manual', '2.0');
+    shortcode_page('Manual', '<!-- wp:shortcode -->[manual_signup]<!-- /wp:shortcode -->');
+    plugin_updates();
+    $file = 'fixture-manual/fixture-manual.php';
+    live_run();
+    assert_true(held($file) !== null, 'Held after breaking the page');
+
+    // Someone updates it by hand to a fixed version, the newest there is.
+    publish_plugin('fixture-manual', '2.1', signup('manual_signup'));
+    install_plugin('fixture-manual', '2.1');
+    plugin_updates();
+    $run = live_run();
+    assert_same(null, held($file));
+    assert_contains("Fixture Manual no longer has an update waiting, so it isn't held any more.", array_column(run_log(), 'message'));
+});
+
+test('an update whose undo leaves the site broken is reported as a failed rollback, and the run stops updating', function () {
+    run_cron('site_mcp_hub_sync');
+    hub_admin('POST', '/v1/admin/fleet/' . hub_site()['id'] . '/approve', ['approved' => true]);
+    run_cron('site_mcp_health_check');
+    // Version 2 switches its own shortcode off with a setting that version 1 also reads, so putting 1.0 back doesn't help.
+    publish_plugin('fixture-sticky', '1.0', "if (!get_option('fixture_sticky_off')) { " . signup('sticky_signup') . ' }');
+    install_plugin('fixture-sticky', '1.0');
+    publish_plugin('fixture-sticky', '2.0', "update_option('fixture_sticky_off', 1);");
+    $page = shortcode_page('Sticky', '<!-- wp:shortcode -->[sticky_signup]<!-- /wp:shortcode -->');
+    publish_plugin('fixture-zz-later', '1.0');
+    install_plugin('fixture-zz-later', '1.0');
+    publish_plugin('fixture-zz-later', '2.0');
+    plugin_updates();
+
+    $run = live_run();
+
+    $item = run_item($run, 'fixture-sticky/fixture-sticky.php');
+    assert_same('rollback_failed', $item['status'], $item['message']);
+    assert_contains('put back to 1.0, but the site still fails the layout check', $item['message']);
+    assert_contains('RESTORE.txt', $item['message']);
+    assert_same(["$page unrendered"], array_map(fn ($d) => "{$d['page']} {$d['signal']}", $item['recheck']), 'The second check says what is still wrong');
+    assert_same('1.0', plugin_version('fixture-sticky/fixture-sticky.php'), 'Its files are back');
+    $later = run_item($run, 'fixture-zz-later/fixture-zz-later.php');
+    assert_same('not_tried', $later['status'], 'Later items are left alone while the site is broken');
+    assert_same('1.0', plugin_version('fixture-zz-later/fixture-zz-later.php'));
+    assert_contains("1 couldn't be undone", $run['message']);
+
+    // The hub has it as a problem straight away (it emails a failed rollback at once), with the check's findings.
+    $site = hub_site();
+    $problems = array_column($site['problems'], null, 'item');
+    assert_same('rollback_failed', $problems['fixture-sticky/fixture-sticky.php']['kind'] ?? null, wp_json_encode($site['problems']));
+    $reported = array_column($site['report']['run']['items'], null, 'item')['fixture-sticky/fixture-sticky.php'];
+    assert_same([['page' => $page, 'signal' => 'unrendered', 'message' => "$page shows unrendered shortcodes or blocks: [sticky_signup]"]], $reported['check'], 'Each finding as {page, signal, message}');
+    assert_same($reported['check'], $problems['fixture-sticky/fixture-sticky.php']['check']);
+    $held = array_column($site['report']['held'], null, 'item')['fixture-sticky/fixture-sticky.php'] ?? null;
+    assert_same(['plugin', 'Fixture Sticky', '2.0', 1], [$held['kind'], $held['name'], $held['version'], $held['attempts']], wp_json_encode($site['report']['held']));
+    assert_true(strtotime($held['since']) > time() - HOUR_IN_SECONDS, 'Held since a moment ago');
+    assert_contains('the site still fails the layout check', $held['message']);
+    assert_true(!str_contains(wp_json_encode($site['report']), '_updates/'), 'No download address is reported');
+});

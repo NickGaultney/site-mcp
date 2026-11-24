@@ -44,12 +44,6 @@ function code_snapshot()
     return ['wordpress' => get_bloginfo('version'), 'files' => md5(serialize($files)), 'count' => count($files), 'active' => get_option('active_plugins')];
 }
 
-/** Activity log rows written by the update run, oldest first. */
-function run_log()
-{
-    return array_reverse(array_values(array_filter(tool('activity_log', ['limit' => 200]), fn ($row) => $row['tool'] === 'updates_run')));
-}
-
 test('a dry run backs up, lists what it would update, and changes nothing', function () {
     publish_plugin('fixture-ok', '1.0');
     install_plugin('fixture-ok', '1.0');

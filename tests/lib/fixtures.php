@@ -168,3 +168,67 @@ function release_continues()
 {
     remove_filter('pre_http_request', $GLOBALS['held_continues'], 5);
 }
+
+/** Turns live mode on (or off) with the setting, as the maintainer would with `wp option patch`. */
+function live_updates($on = true)
+{
+    $settings = (array) get_option('site_mcp_updates', []);
+    $settings['live'] = $on;
+    update_option('site_mcp_updates', $settings);
+}
+
+/** Runs tonight's update run to the end, in this process, and returns updates_status's last run. */
+function live_run()
+{
+    hold_continues();
+    do_action('site_mcp_updates_nightly', time());
+    for ($i = 0; $i < 30 && Site_MCP_Updates::run()['status'] === 'running'; $i++) {
+        Site_MCP_Updates::work();
+    }
+    release_continues();
+    $run = tool('updates_status')['last_run'];
+    assert_same('done', $run['status'], 'The run finished: ' . wp_json_encode($run['steps']));
+    return $run;
+}
+
+/** The run's item for a plugin file. */
+function run_item(array $run, $file)
+{
+    $items = array_column($run['items'], null, 'item');
+    assert_true(isset($items[$file]), "$file is on the run's list: " . wp_json_encode(array_keys($items)));
+    return $items[$file];
+}
+
+/** Activity log rows written by the update run, oldest first. */
+function run_log()
+{
+    return array_reverse(array_values(array_filter(tool('activity_log', ['limit' => 200]), fn ($row) => $row['tool'] === 'updates_run')));
+}
+
+/** The version of a plugin on disk, read fresh. */
+function plugin_version($file)
+{
+    clearstatcache();
+    return get_file_data(WP_PLUGIN_DIR . "/$file", ['Version' => 'Version'])['Version'];
+}
+
+/** Whether a plugin is switched on, read fresh from the database. */
+function plugin_active($file)
+{
+    wp_cache_delete('alloptions', 'options');
+    wp_cache_delete('active_plugins', 'options');
+    return in_array($file, (array) get_option('active_plugins', []), true);
+}
+
+/** A published page showing $content; returns its path. */
+function shortcode_page($title, $content)
+{
+    $id = wp_insert_post(['post_type' => 'page', 'post_status' => 'publish', 'post_title' => $title, 'post_content' => $content]);
+    return wp_make_link_relative(get_permalink($id));
+}
+
+/** Code for a fixture plugin that adds shortcode $name, so a page shows whether it still works. */
+function signup($name)
+{
+    return "add_shortcode('$name', fn () => '<p>Join our newsletter.</p>');";
+}

@@ -46,10 +46,11 @@ class Site_MCP_Updates
     const HOLD_STATUSES = ['failed', 'rolled_back', 'rolled_back_db', 'rollback_failed'];
     /**
      * Options left out when looking for database changes an update made: ones
-     * that change on their own (transients, cron, Site MCP's own state) or that
-     * the update and its undo change themselves. LIKE patterns.
+     * that change on their own (transients, cron, Site MCP's own state, the
+     * state of the update checker many premium plugins share) or that the
+     * update and its undo change themselves. LIKE patterns.
      */
-    const VOLATILE = ['\\_transient\\_%', '\\_site\\_transient\\_%', 'site\\_mcp%', 'cron', 'rewrite\\_rules', 'active\\_plugins', 'recently\\_activated', 'uninstall\\_plugins', 'recovery\\_%', '%\\_paused\\_extensions', 'auto\\_updater.lock', 'core\\_updater.lock'];
+    const VOLATILE = ['\\_transient\\_%', '\\_site\\_transient\\_%', 'site\\_mcp%', 'cron', 'rewrite\\_rules', 'active\\_plugins', 'recently\\_activated', 'uninstall\\_plugins', 'recovery\\_%', '%\\_paused\\_extensions', 'auto\\_updater.lock', 'core\\_updater.lock', 'external\\_updates-%'];
 
     const TIME = '03:00';
     /** Seconds of work per request (filter: site_mcp_updates_chunk_seconds). */
@@ -466,6 +467,7 @@ class Site_MCP_Updates
             $item['message'] = $message;
             $item['finished'] = microtime(true);
             $found = !$run['dry_run'] && !empty($item['check']) ? ' The layout check found: ' . implode(' ', array_column($item['check'], 'message')) : '';
+            $found .= !empty($item['recheck']) ? ' After putting it back: ' . implode(' ', array_column($item['recheck'], 'message')) : '';
             self::log($run, ['item' => $item['item']], in_array($status, self::HOLD_STATUSES, true) ? 'error' : 'ok', $message . $found);
             return null;
         }
