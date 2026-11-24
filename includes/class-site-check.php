@@ -22,6 +22,7 @@ class Site_MCP_Site_Check
         add_action('admin_menu', [__CLASS__, 'menu']);
         add_action('admin_post_site_mcp_audit_run', [__CLASS__, 'run']);
         add_action('admin_post_site_mcp_audit_fix', [__CLASS__, 'fix']);
+        add_action('admin_post_site_mcp_audit_undo', [__CLASS__, 'undo']);
         add_action('site_mcp_site_check_tabs', function () {
             self::tab('overview', ['label' => 'Overview', 'order' => 10, 'render' => [__CLASS__, 'overview']]);
         }, 1);
@@ -113,6 +114,21 @@ class Site_MCP_Site_Check
             self::notice('ok', $message);
         } catch (Throwable $e) {
             Site_MCP_Log::add('audit_fix', ['fix' => $id, 'from' => 'Site Check'], 'error', $e->getMessage());
+            self::notice('error', $e->getMessage());
+        }
+        self::back();
+    }
+
+    public static function undo()
+    {
+        self::guard('site_mcp_audit_undo');
+        $id = sanitize_key($_POST['fix'] ?? '');
+        try {
+            $message = Site_MCP_Audit::undo_fix($id);
+            Site_MCP_Log::add('audit_undo', ['fix' => $id, 'from' => 'Site Check'], 'ok', $message);
+            self::notice('ok', $message);
+        } catch (Throwable $e) {
+            Site_MCP_Log::add('audit_undo', ['fix' => $id, 'from' => 'Site Check'], 'error', $e->getMessage());
             self::notice('error', $e->getMessage());
         }
         self::back();
@@ -302,6 +318,22 @@ class Site_MCP_Site_Check
                 </div>
             </section>
         <?php endforeach; ?>
+        <?php if ($r['fixes_applied']) : ?>
+            <section class="smcpc-card" id="smcpc-fixes-applied">
+                <h2>Fixes applied</h2>
+                <p class="smcpc-muted">One-click fixes that are on. Undo one if it gets in the way of something the site needs.</p>
+                <ul class="smcpc-top smcpc-applied">
+                    <?php foreach ($r['fixes_applied'] as $applied) : ?>
+                        <li id="smcpc-undo-<?php echo esc_attr($applied['id']); ?>">
+                            <span><?php echo esc_html($applied['title']); ?></span>
+                            <?php if (current_user_can($fixes[$applied['id']]['cap'])) : ?>
+                                <?php self::button('site_mcp_audit_undo', ['fix' => $applied['id'], 'tab' => $tab], 'Undo'); ?>
+                            <?php endif; ?>
+                        </li>
+                    <?php endforeach; ?>
+                </ul>
+            </section>
+        <?php endif; ?>
         <?php if ($r['could_not_check']) : ?>
             <section class="smcpc-card">
                 <h2>Couldn't check</h2>
