@@ -23,6 +23,7 @@ require SITE_MCP_DIR . 'class-code.php';
 require SITE_MCP_DIR . 'class-backup.php';
 require SITE_MCP_DIR . 'class-health.php';
 require SITE_MCP_DIR . 'class-share.php';
+require SITE_MCP_DIR . 'class-hub.php';
 require SITE_MCP_DIR . 'class-media-folders.php';
 require SITE_MCP_DIR . 'class-analytics.php';
 require SITE_MCP_DIR . 'class-takeover.php';
@@ -35,7 +36,9 @@ foreach (glob(SITE_MCP_DIR . 'tools/*.php') as $file) {
 }
 
 register_activation_hook(__FILE__, ['Site_MCP_Log', 'install']);
+register_activation_hook(__FILE__, ['Site_MCP_Hub', 'activate']);
 register_deactivation_hook(__FILE__, ['Site_MCP_Health', 'deactivate']);
+register_deactivation_hook(__FILE__, ['Site_MCP_Hub', 'deactivate']);
 
 // Updates come from the GitHub repository's releases. Skipped when WordPress can't
 // write to this folder (for example a root-owned install), since it couldn't apply them.
@@ -57,6 +60,7 @@ add_action('plugins_loaded', function () {
     Site_MCP_Log::maybe_upgrade();
     Site_MCP_Code::maybe_upgrade();
     Site_MCP_Health::boot();
+    Site_MCP_Hub::boot();
     Site_MCP_Media_Folders::boot();
     Site_MCP_Analytics::boot();
     Site_MCP_Takeover::boot();

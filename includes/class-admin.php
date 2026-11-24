@@ -30,6 +30,7 @@ class Site_MCP_Admin
         add_action('admin_post_site_mcp_alert_email', [__CLASS__, 'alert_email']);
         add_action('admin_post_site_mcp_fluent_cart', [__CLASS__, 'fluent_cart']);
         add_action('admin_post_site_mcp_share', [__CLASS__, 'share']);
+        add_action('admin_post_site_mcp_hub', [__CLASS__, 'hub']);
         add_action('admin_post_site_mcp_builtins', [__CLASS__, 'builtins']);
         add_action('admin_notices', [__CLASS__, 'quiet_notices'], 1);
     }
@@ -311,6 +312,17 @@ class Site_MCP_Admin
         exit;
     }
 
+    /** Check now on the hub card: registers the site, or asks the hub whether it's approved yet. */
+    public static function hub()
+    {
+        self::guard('site_mcp_hub');
+        $status = Site_MCP_Hub::sync();
+        $said = ['connected' => 'Connected to the hub.', 'pending' => 'Registered with the hub. Waiting for approval from Site MCP\'s maintainer.'];
+        self::notice($status['error'] ? 'error' : 'ok', $status['error'] ?: $said[$status['state']]);
+        wp_safe_redirect(admin_url('options-general.php?page=' . self::PAGE . '#smcp-hub'));
+        exit;
+    }
+
     public static function builtins()
     {
         self::guard('site_mcp_builtins');
@@ -390,6 +402,42 @@ class Site_MCP_Admin
                     </span>
                 </label>
             </div>
+        </form>
+        <?php
+    }
+
+    private static function hub_card($form)
+    {
+        if (!current_user_can('manage_options')) {
+            return;
+        }
+        $status = Site_MCP_Hub::status();
+        $pill = [
+            'connected'    => ['ok', 'Connected'],
+            'pending'      => ['wait', 'Waiting for approval'],
+            'unreachable'  => ['bad', "Can't reach the hub"],
+            'unregistered' => ['wait', 'Not registered yet'],
+        ][$status['state']];
+        $id = $status['site_id'] !== '' ? ' as ' . $status['site_id'] : '';
+        $line = [
+            'connected'    => 'Registered with ' . $status['url'] . $id . ' and approved. Last checked ' . self::ago($status['reached']) . '.',
+            'pending'      => 'Registered with ' . $status['url'] . $id . '. Waiting for Site MCP\'s maintainer to approve it. Last checked ' . self::ago($status['reached']) . '.',
+            'unreachable'  => 'Last tried ' . self::ago($status['tried']) . ($status['reached'] ? ', last reached ' . self::ago($status['reached']) : '') . ($id ? ', registered' . $id : '') . '. Site MCP tries again every hour; meanwhile the site works on its own, using its own scheduled tasks and email.',
+            'unregistered' => 'The site registers itself with ' . $status['url'] . ' within the hour, or straight away with Check now.',
+        ][$status['state']];
+        ?>
+        <form method="post" action="<?php echo $form; ?>" class="smcp-card" id="smcp-hub">
+            <?php wp_nonce_field('site_mcp_hub'); ?>
+            <input type="hidden" name="action" value="site_mcp_hub">
+            <div class="smcp-card__head smcp-card__head--row">
+                <div>
+                    <h2>Hub connection <span class="smcp-pill smcp-pill--<?php echo esc_attr($pill[0]); ?>"><span class="smcp-dot"></span><?php echo esc_html($pill[1]); ?></span></h2>
+                    <p>Site MCP's maintainer runs a hub that keeps an eye on every site: it wakes the site for scheduled work, receives a short report after each nightly run, and emails the maintainer when something needs attention. Reports never include customer data, passwords or keys. This is separate from sharing improvements.</p>
+                </div>
+                <button class="smcp-btn smcp-btn--ghost">Check now</button>
+            </div>
+            <p class="smcp-hint"><?php echo esc_html($line); ?></p>
+            <?php if ($status['error']) : ?><div class="smcp-alert smcp-alert--error"><?php echo esc_html($status['error']); ?></div><?php endif; ?>
         </form>
         <?php
     }
@@ -936,6 +984,7 @@ class Site_MCP_Admin
             <?php self::backups_card($form); ?>
             <?php self::health_card($form); ?>
             <?php self::builtins_card($form); ?>
+            <?php self::hub_card($form); ?>
             <?php self::share_card($form); ?>
 
             <div class="smcp-grid">

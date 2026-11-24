@@ -6,6 +6,9 @@
 # Each working copy (or worktree) gets its own site, database and port, so several can run at once.
 # Everything lives under ~/.cache/site-mcp-tests/ and is rebuilt on every run; nothing else is touched.
 # Each test file starts from the same freshly installed site.
+#
+# The site talks to a real hub (site-mcp-inbox), built from SITE_MCP_HUB_SRC (default ~/site-mcp-inbox,
+# its working copy as it is) and started on its own port with an empty store for each test file.
 set -euo pipefail
 
 tests=$(cd "$(dirname "$0")" && pwd)
@@ -52,16 +55,51 @@ sql() { mysql --defaults-extra-file="$dbcnf" "$@"; }
     fi
 ) 8>"$cache/wordpress.lock"
 
-# Stop a server left over from an interrupted run.
-[ -s "$state/server.pid" ] && kill "$(cat "$state/server.pid")" 2>/dev/null || true
+# Stop servers left over from an interrupted run.
+for pidfile in "$state/server.pid" "$state/hub.pid"; do
+    [ -s "$pidfile" ] && kill "$(cat "$pidfile")" 2>/dev/null || true
+done
 server_pid=
-cleanup() { [ -n "$server_pid" ] && kill "$server_pid" 2>/dev/null; rm -f "$state/server.pid"; }
+hub_pid=
+cleanup() {
+    [ -n "$server_pid" ] && kill "$server_pid" 2>/dev/null
+    [ -n "$hub_pid" ] && kill "$hub_pid" 2>/dev/null
+    rm -f "$state/server.pid" "$state/hub.pid"
+}
 trap cleanup EXIT
+
+free_port() { python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
+
+# The hub, built from its working copy. Never the running service: it gets its own port and store.
+hub_src=${SITE_MCP_HUB_SRC:-$HOME/site-mcp-inbox}
+[ -f "$hub_src/go.mod" ] || { echo "No hub source at $hub_src. Set SITE_MCP_HUB_SRC to a site-mcp-inbox checkout."; exit 1; }
+echo "Building the test hub from $hub_src ($(git -C "$hub_src" rev-parse --abbrev-ref HEAD 2>/dev/null || echo '?'))..."
+mkdir -p "$state/hub"
+(cd "$hub_src" && go build -o "$state/hub/site-mcp-inbox" ./cmd/site-mcp-inbox)
+hub_port=$(free_port)
+hub_url="http://127.0.0.1:$hub_port"
+hub_token=$(head -c 12 /dev/urandom | base64 | tr -d '/+=')
+start_hub() {
+    rm -rf "$state/hub/data"
+    INBOX_ADMIN_TOKEN="$hub_token" INBOX_DATA_DIR="$state/hub/data" INBOX_LISTEN_ADDR="127.0.0.1:$hub_port" \
+        "$state/hub/site-mcp-inbox" serve >> "$state/hub/hub.log" 2>&1 &
+    hub_pid=$!
+    echo "$hub_pid" > "$state/hub.pid"
+    for _ in $(seq 50); do
+        curl -so /dev/null "$hub_url/healthz" && return
+        sleep 0.1
+    done
+    echo "The test hub didn't start; see $state/hub/hub.log."
+    exit 1
+}
+stop_hub() { kill "$hub_pid" 2>/dev/null; wait "$hub_pid" 2>/dev/null || true; hub_pid=; }
+rm -f "$state/hub/hub.log"
+start_hub
 
 echo "Building the test site in $state..."
 rm -rf "$public" "$state/snapshot" "$state/updates" "$state/theme-history" "$state/site-backups" "$state/mail.jsonl"
 cp -a "$cache/wordpress" "$public"
-port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+port=$(free_port)
 url="http://127.0.0.1:$port"
 
 sql -e "DROP DATABASE IF EXISTS \`$db\`; CREATE DATABASE \`$db\`;"
@@ -70,6 +108,8 @@ define('SITE_MCP_TESTS_URL', '$url/');
 define('SITE_MCP_TESTS_UPDATES', dirname(__DIR__) . '/updates/'); // The fake update source's files.
 define('SITE_MCP_TESTS_MAIL', dirname(__DIR__) . '/mail.jsonl'); // Email the site "sent", one JSON object a line.
 define('DISABLE_WP_CRON', true); // Tests run scheduled tasks themselves, so nothing happens behind their back.
+define('SITE_MCP_TESTS_HUB', '$hub_url'); // The test hub (site-mcp-inbox), with an empty store for each test file.
+define('SITE_MCP_TESTS_HUB_TOKEN', '$hub_token'); // Its admin token, for hub_admin().
 require '$tests/site-config.php';
 PHP
 
@@ -102,6 +142,8 @@ cp -a "$public" "$state/snapshot"
 rm -f "$state/mail.jsonl"
 
 restore() {
+    stop_hub
+    start_hub
     rm -rf "$state/updates" "$state/theme-history" "$state/site-backups" "$state/mail.jsonl"
     rsync -a --delete "$state/snapshot/" "$public/"
     sql -e "DROP DATABASE \`$db\`; CREATE DATABASE \`$db\`;"
