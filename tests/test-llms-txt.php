@@ -128,38 +128,24 @@ test('answers HEAD without a body, and a repeat request with a matching ETag get
     assert_contains('text/plain', $head['headers']['content-type']);
 });
 
-/** Signed-in cookies for the current user, for real requests to wp-admin. */
-function llms_admin_cookies()
-{
-    $expires = time() + HOUR_IN_SECONDS;
-    $token = WP_Session_Tokens::get_instance(get_current_user_id())->create($expires);
-    $cookies = [];
-    foreach ([AUTH_COOKIE => 'auth', SECURE_AUTH_COOKIE => 'secure_auth', LOGGED_IN_COOKIE => 'logged_in'] as $name => $scheme) {
-        $cookies[$name] = wp_generate_auth_cookie(get_current_user_id(), $expires, $scheme, $token);
-    }
-    return $cookies;
-}
-
 test('Settings → Site MCP edits the intro and the pages listed', function () {
-    $cookies = llms_admin_cookies();
-    $page = http('GET', 'wp-admin/options-general.php?page=site-mcp', ['cookies' => $cookies]);
+    $page = admin_http('GET', 'wp-admin/options-general.php?page=site-mcp');
     assert_same(200, $page['status']);
     assert_true((bool) preg_match('/<form[^>]*id="smcp-llms".*?<\/form>/s', $page['body'], $form), 'The llms.txt card is on the page');
     assert_contains(home_url('/llms.txt'), $form[0]);
     assert_contains('[FAQ]', http('GET', 'llms.txt')['body']);
-    preg_match('/name="_wpnonce" value="([^"]+)"/', $form[0], $nonce);
     $faq = get_page_by_path('faq')->ID;
     $contact = get_page_by_path('contact-us')->ID;
     assert_true((bool) preg_match('/value="' . $faq . '"[^>]*checked/', $form[0]), 'Listed pages are ticked');
 
-    $save = http('POST', 'wp-admin/admin-post.php', ['cookies' => $cookies, 'body' => ['action' => 'site_mcp_llms', '_wpnonce' => $nonce[1], 'intro' => 'Hand-dyed yarn, posted worldwide.', 'pages' => [$contact]]]);
+    $save = admin_post('site_mcp_llms', ['intro' => 'Hand-dyed yarn, posted worldwide.', 'pages' => [$contact]]);
     assert_same(302, $save['status']);
     $body = http('GET', 'llms.txt')['body'];
     assert_contains("\n> Hand-dyed yarn, posted worldwide.\n", $body);
     assert_true(!str_contains($body, '[FAQ]'), 'Unticked pages are left out');
     assert_contains('[Contact us]', $body);
 
-    http('POST', 'wp-admin/admin-post.php', ['cookies' => $cookies, 'body' => ['action' => 'site_mcp_llms', '_wpnonce' => $nonce[1], 'intro' => '', 'auto' => '1']]);
+    admin_post('site_mcp_llms', ['intro' => '', 'auto' => '1']);
     $body = http('GET', 'llms.txt')['body'];
     assert_contains('[FAQ]', $body, 'Automatic again');
     assert_contains('> Yarn dyed by hand', $body);
