@@ -48,7 +48,7 @@ add_action('site_mcp_register_audits', function () {
         'severity' => 'warning',
         'title'    => 'Code editors in wp-admin',
         'run'      => function () {
-            if ((defined('DISALLOW_FILE_EDIT') && DISALLOW_FILE_EDIT) || !wp_is_file_mod_allowed('capability_edit_themes')) {
+            if ((defined('DISALLOW_FILE_EDIT') && DISALLOW_FILE_EDIT) || !wp_is_file_mod_allowed('capability_edit_themes') || Site_MCP_Hardening::on('disable_file_editing')) {
                 return null;
             }
             return [

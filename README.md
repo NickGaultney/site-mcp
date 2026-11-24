@@ -70,6 +70,7 @@ It builds a throwaway WordPress site, installs Site MCP from the working copy (a
   - `class-takeover.php`: switches FileBird and Site Kit off once, when the built-in features can safely replace them.
   - `class-audit.php`: the audit engine behind Site Check: sections of registered checks, scores, stored findings and one-click fixes.
   - `class-site-check.php`: the Site Check page in wp-admin (Overview plus a tab per section), with `assets/site-check.*`.
+  - `class-hardening.php`: the settings behind the one-click security fixes, enforced with hooks on every request (`audits/security-fixes.php` has their checks and fixes).
   - `audits/*.php`: each section's checks, fixes and tab, registered on `site_mcp_register_audits` and `site_mcp_site_check_tabs`.
   - `class-share.php`: sharing improvements with the inbox (registration, scrubbing names, domains and secrets, sending).
   - `class-hub.php`: registering with the hub for status reporting (its own token, separate from sharing), the hub connection card's status, and `Site_MCP_Hub::request()` for calls to the hub.
