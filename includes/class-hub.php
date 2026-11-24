@@ -22,9 +22,10 @@ defined('ABSPATH') || exit;
  * Without the hub, WP-Cron runs the same work when the site gets visits.
  *
  * Each update run reports to the hub when it starts (so the hub wakes the
- * site every minute while it runs) and when it ends. A run's final report
- * is kept until the hub has it: if the hub can't be reached, or hasn't
- * approved the site yet, the hourly check and the next run send it.
+ * site every minute while it runs) and when it ends, and the nightly audits
+ * that follow send their summary. A run's final report and the audit summary
+ * are kept until the hub has them: if the hub can't be reached, or hasn't
+ * approved the site yet, the hourly check and the next run send them.
  */
 class Site_MCP_Hub
 {
@@ -131,10 +132,16 @@ class Site_MCP_Hub
         return self::status();
     }
 
+    /** Site MCP's, WordPress's and PHP's versions, as reports give them. */
+    public static function versions()
+    {
+        return ['site_mcp' => SITE_MCP_VERSION, 'wordpress' => get_bloginfo('version'), 'php' => PHP_VERSION];
+    }
+
     /**
-     * Sends a run's report to the hub. A finished run's report ($keep) is
-     * kept until the hub has it; one sent as a run starts is only worth
-     * sending now. Reports kept from before go first, so the hub gets them
+     * Sends a report to the hub: a run's, or the nightly audits' summary. A
+     * finished run's report or an audit summary ($keep) is kept until the
+     * hub has it; one sent as a run starts is only worth sending now. Reports kept from before go first, so the hub gets them
      * in order. Never throws.
      */
     public static function report(array $report, $keep = true)
@@ -153,7 +160,7 @@ class Site_MCP_Hub
             }
         }
         if ($error !== null && $keep) {
-            self::log($report, 'error', "Couldn't send the report of update run {$report['run']['id']} to the hub: $error It's kept, and sent with the hourly check or the next run.");
+            self::log($report, 'error', "Couldn't send " . self::what($report) . " to the hub: $error It's kept, and sent with the hourly check or the next run.");
         }
     }
 
@@ -190,19 +197,26 @@ class Site_MCP_Hub
             }
             array_shift($queue);
             update_option(self::REPORTS, $queue, false);
-            $run = $report['run']['id'];
+            $what = self::what($report);
             if ($code === 200) {
-                self::log($report, 'ok', "Sent the report of update run $run to the hub." . ($kept && time() - $kept > MINUTE_IN_SECONDS ? ' It was kept since ' . wp_date('Y-m-d H:i', $kept) . '.' : ''));
+                self::log($report, 'ok', "Sent $what to the hub." . ($kept && time() - $kept > MINUTE_IN_SECONDS ? ' It was kept since ' . wp_date('Y-m-d H:i', $kept) . '.' : ''));
             } else {
-                self::log($report, 'error', "The hub refused the report of update run $run, so it was dropped: " . ($data['error'] ?? "HTTP $code"));
+                self::log($report, 'error', "The hub refused $what, so it was dropped: " . ($data['error'] ?? "HTTP $code"));
             }
         }
         return null;
     }
 
+    /** What a report is, for the activity log. */
+    private static function what(array $report)
+    {
+        return isset($report['run']) ? "the report of update run {$report['run']['id']}" : 'the nightly audit summary';
+    }
+
     private static function log(array $report, $status, $message)
     {
-        Site_MCP_Log::add('hub_report', ['from' => Site_MCP_Updates::FROM, 'run' => $report['run']['id']], $status, $message);
+        $args = isset($report['run']) ? ['from' => Site_MCP_Updates::FROM, 'run' => $report['run']['id']] : ['from' => Site_MCP_Audit::FROM];
+        Site_MCP_Log::add('hub_report', $args, $status, $message);
     }
 
     private static function register()
