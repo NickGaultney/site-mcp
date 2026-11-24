@@ -142,6 +142,50 @@ function http($method, $path, array $options = [])
     ];
 }
 
+/**
+ * Like http(), but signed in as the current user (the administrator unless
+ * the test switched), with a real session, e.g. to load a wp-admin page.
+ */
+function admin_http($method, $path, array $options = [])
+{
+    $options['cookies'] = ($options['cookies'] ?? []) + admin_cookies();
+    return http($method, $path, $options);
+}
+
+/**
+ * Submits a wp-admin form handled by admin-post.php, as the current user:
+ * $action is the form's "action" field, which is also its nonce action.
+ * $fields are the other form fields. Returns what http() returns.
+ */
+function admin_post($action, array $fields = [])
+{
+    $cookies = admin_cookies();
+    $saved = $_COOKIE[LOGGED_IN_COOKIE] ?? null;
+    $_COOKIE[LOGGED_IN_COOKIE] = $cookies[LOGGED_IN_COOKIE]; // Nonces are tied to the session in this cookie.
+    $nonce = wp_create_nonce($action);
+    if ($saved === null) {
+        unset($_COOKIE[LOGGED_IN_COOKIE]);
+    } else {
+        $_COOKIE[LOGGED_IN_COOKIE] = $saved;
+    }
+    return admin_http('POST', 'wp-admin/admin-post.php', ['body' => ['action' => $action, '_wpnonce' => $nonce] + $fields]);
+}
+
+/** Sign-in cookies for one session of the current user, made once per test file. */
+function admin_cookies()
+{
+    static $cookies = [];
+    $user_id = get_current_user_id();
+    if (!isset($cookies[$user_id])) {
+        $expires = time() + HOUR_IN_SECONDS;
+        $token = WP_Session_Tokens::get_instance($user_id)->create($expires);
+        foreach ([AUTH_COOKIE => 'auth', SECURE_AUTH_COOKIE => 'secure_auth', LOGGED_IN_COOKIE => 'logged_in'] as $name => $scheme) {
+            $cookies[$user_id][$name] = wp_generate_auth_cookie($user_id, $expires, $scheme, $token);
+        }
+    }
+    return $cookies[$user_id];
+}
+
 /** Email the site has "sent" since this test file started, oldest first: [{to: [], subject, message, headers, attachments}]. */
 function sent_mail()
 {
