@@ -22,3 +22,6 @@ add_filter('pre_wp_mail', function ($pre, $mail) {
     file_put_contents(SITE_MCP_TESTS_MAIL, wp_json_encode($mail) . "\n", FILE_APPEND | LOCK_EX);
     return true;
 }, 10, 2);
+
+// Application passwords normally need HTTPS; the test site is plain HTTP on localhost. See mcp_tool().
+add_filter('wp_is_application_passwords_available', '__return_true');

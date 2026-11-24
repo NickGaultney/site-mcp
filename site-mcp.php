@@ -26,6 +26,7 @@ require SITE_MCP_DIR . 'class-share.php';
 require SITE_MCP_DIR . 'class-media-folders.php';
 require SITE_MCP_DIR . 'class-analytics.php';
 require SITE_MCP_DIR . 'class-takeover.php';
+require SITE_MCP_DIR . 'class-seo.php';
 require SITE_MCP_DIR . 'class-robots.php';
 require SITE_MCP_DIR . 'class-audit.php';
 require SITE_MCP_DIR . 'class-site-check.php';
@@ -66,6 +67,7 @@ add_action('plugins_loaded', function () {
     Site_MCP_Media_Folders::boot();
     Site_MCP_Analytics::boot();
     Site_MCP_Takeover::boot();
+    Site_MCP_Seo::boot();
     Site_MCP_Robots::boot();
     Site_MCP_Site_Check::boot();
     Site_MCP_Server::boot();

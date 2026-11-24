@@ -85,6 +85,37 @@ function tool_error($name, array $args = [])
 }
 
 /**
+ * Calls a Site MCP tool the way a connected Claude does: a tools/call request to the MCP endpoint,
+ * signed in as the current user with an application password. Use it when the tool must run with
+ * plugins this process didn't load (one a test activated after it started, such as Yoast SEO).
+ * Returns the decoded result and fails the test if the tool returns an error.
+ */
+function mcp_tool($name, array $args = [])
+{
+    static $passwords = [];
+    $user = wp_get_current_user();
+    if (!isset($passwords[$user->ID])) {
+        update_user_meta($user->ID, 'site_mcp_access', 1);
+        [$password] = WP_Application_Passwords::create_new_application_password($user->ID, ['name' => 'Site MCP tests']);
+        $passwords[$user->ID] = $password;
+    }
+    $response = http('POST', 'wp-json/site-mcp/v1/mcp', [
+        'headers' => ['Authorization' => 'Basic ' . base64_encode($user->user_login . ':' . $passwords[$user->ID]), 'Accept' => 'application/json, text/event-stream'],
+        'json'    => ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call', 'params' => ['name' => $name, 'arguments' => (object) $args]],
+    ]);
+    $result = $response['json']['result'] ?? null;
+    if (!$result) {
+        fail("$name over MCP failed ({$response['status']}): " . wp_html_excerpt($response['body'], 500, '…'));
+    }
+    $text = $result['content'][0]['text'];
+    $data = json_decode($text, true);
+    if ($result['isError']) {
+        fail("$name returned an error: " . ($data['error'] ?? $text));
+    }
+    return $data ?? $text;
+}
+
+/**
  * Makes a real HTTP request to the test site, as an anonymous visitor.
  * $path is relative to the home page, e.g. "/", "wp-json/site-mcp/v1/tick".
  * $options are wp_remote_request() arguments, plus "json" to send a JSON body.
