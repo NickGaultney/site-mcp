@@ -87,7 +87,7 @@ function with_wp_config($php, callable $fn)
 /** Re-runs a section from the Site Check page's button, in a web request, and returns the stored report. */
 function rerun_from_page($section)
 {
-    $response = admin_http('POST', 'wp-admin/admin-post.php', ['nonce' => 'site_mcp_audit_run', 'body' => ['action' => 'site_mcp_audit_run', 'section' => $section]]);
+    $response = admin_post('site_mcp_audit_run', ['section' => $section]);
     assert_same(302, $response['status'], 'The button redirects back to the page');
     assert_contains('page=site-mcp-check', $response['headers']['location']);
     wp_cache_flush();

@@ -73,7 +73,7 @@ test('the Fix button applies the fix, re-runs the section and logs it', function
     $seo = admin_http('GET', 'wp-admin/admin.php?page=site-mcp-check&tab=seo')['body'];
     assert_contains('Fix the critical thing</button>', $seo);
 
-    $response = admin_http('POST', 'wp-admin/admin-post.php', ['nonce' => 'site_mcp_audit_fix', 'body' => ['action' => 'site_mcp_audit_fix', 'fix' => 'test_fix', 'tab' => 'seo']]);
+    $response = admin_post('site_mcp_audit_fix', ['fix' => 'test_fix', 'tab' => 'seo']);
     assert_same(302, $response['status']);
     assert_contains('tab=seo', $response['headers']['location']);
     wp_cache_flush();
