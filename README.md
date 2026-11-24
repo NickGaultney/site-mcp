@@ -71,7 +71,8 @@ It builds a throwaway WordPress site, installs Site MCP from the working copy (a
   - `class-audit.php`: the audit engine behind Site Check: sections of registered checks, scores, stored findings and one-click fixes.
   - `class-site-check.php`: the Site Check page in wp-admin (Overview plus a tab per section), with `assets/site-check.*`.
   - `audits/*.php`: each section's checks, fixes and tab, registered on `site_mcp_register_audits` and `site_mcp_site_check_tabs`.
-  - `class-updates.php`: the nightly update run, a resumable queue (backup, the list of updates, each item, the report), reported by `updates_status`. For now it's a dry run that changes nothing.
+  - `class-updates.php`: the nightly update run, a resumable queue (backup, the list of updates, the layout check's baseline, each item, the report), reported by `updates_status`. For now it's a dry run that changes nothing.
+  - `class-fingerprint.php`: the layout check: a structural fingerprint of each key page, and the comparison that names the page and the part of it that changed.
   - `class-share.php`: sharing improvements with the inbox (registration, scrubbing names, domains and secrets, sending).
   - `class-hub.php`: registering with the hub for status reporting (its own token, separate from sharing), the hub connection card's status, and `Site_MCP_Hub::request()` for calls to the hub.
   - `guides/`: standard guides adopted from shared improvements, served by the `guide` tool (format in its README).
