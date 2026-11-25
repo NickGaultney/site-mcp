@@ -13,8 +13,9 @@ test('audit_run finds the account named admin and the open file editors, and sco
     assert_contains('file_editing', security_ids($report));
     $first_four = ['debug_mode', 'errors_displayed', 'admin_username', 'file_editing', 'too_many_admins'];
     assert_same(2, count(array_intersect(security_ids($report), $first_four)), 'Debug mode and the number of administrators are fine on a fresh site');
-    // The fixable checks (security-fixes.php: usernames, XML-RPC, headers) also fail on a fresh site.
-    assert_same(29, $report['score'], 'Two of seven equally weighted checks pass');
+    // The fixable checks (security-fixes.php: usernames, XML-RPC, headers) also fail on a fresh site, and so does
+    // HTTPS (security-server.php: the test site is plain HTTP). The three critical file checks pass.
+    assert_same(76, $report['score'], 'Of 15 warnings (weight 3) six fail; three critical checks (weight 10) pass: 57 of 75');
 });
 
 test('the Site Check page shows the security score on Overview, and the findings on the Security tab', function () {
@@ -30,7 +31,7 @@ test('the Site Check page shows the security score on Overview, and the findings
     assert_contains('id="smcpc-admin_username"', $security['body']);
     assert_contains('Ask Claude to fix', $security['body'], 'Findings without a fix offer text for Claude');
     assert_contains('Start with audit_get for the security section', $security['body']);
-    assert_contains('2 checks passed', $security['body']);
+    assert_contains('12 checks passed', $security['body']);
 });
 
 test('more than three administrators are listed', function () {
