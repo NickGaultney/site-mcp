@@ -54,12 +54,14 @@ It builds a throwaway WordPress site, installs Site MCP from the working copy (a
 ## Layout
 
 - `site-mcp.php`: bootstrap and the update checker.
+- `recover.php`: runs without WordPress, for the hub to call when an update broke WordPress itself: it only puts back the item the update run is on, from its copy.
 - `includes/`:
   - `class-server.php`: the MCP endpoint, at `/wp-json/site-mcp/v1/mcp`.
   - `class-oauth.php`: OAuth 2.1, covering discovery, dynamic client registration, PKCE and the consent screen.
   - `class-tools.php`: the tool registry.
   - `class-admin.php`: the settings page.
   - `class-preview.php`: private preview links for inactive themes.
+  - `class-update-guard.php`: the update run's crash safety while an item's files may not be the old ones: a note of the item, a must-use loader that leaves an update that crashes every request out of the run's own requests, and a pointer for `recover.php`.
   - `rebuild.md`: the rebuild playbook, served by the `rebuild_guide` tool and the `rebuild_site` prompt.
   - `class-code.php`: code folders with version history: the theme, and the Site Features plugin it creates.
   - `class-log.php`: the activity log.
