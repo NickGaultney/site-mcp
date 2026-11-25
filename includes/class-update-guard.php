@@ -198,14 +198,25 @@ class Site_MCP_Update_Guard
      */
     private static function leave_out($kind, $item)
     {
-        if ($kind === 'plugin') {
-            $without = fn ($plugins) => array_values(array_diff((array) $plugins, [$item]));
-            add_filter('option_active_plugins', $without, PHP_INT_MAX);
-            // Only for loading them: afterwards the setting reads as it is.
-            add_action('plugins_loaded', fn () => remove_filter('option_active_plugins', $without, PHP_INT_MAX), PHP_INT_MIN);
-            return true;
-        }
-        if ($kind === 'theme' && in_array($item, [get_option('stylesheet'), get_option('template')], true)) {
+        require_once __DIR__ . '/class-update-kinds.php'; // The must-use loader loads only this file.
+        $leave = Site_MCP_Update_Kinds::kinds()[$kind]['leave_out'] ?? null;
+        return $leave !== null && call_user_func($leave, $item);
+    }
+
+    /** Leaves a plugin out of the plugins this request loads. */
+    public static function leave_out_plugin($item)
+    {
+        $without = fn ($plugins) => array_values(array_diff((array) $plugins, [$item]));
+        add_filter('option_active_plugins', $without, PHP_INT_MAX);
+        // Only for loading them: afterwards the setting reads as it is.
+        add_action('plugins_loaded', fn () => remove_filter('option_active_plugins', $without, PHP_INT_MAX), PHP_INT_MIN);
+        return true;
+    }
+
+    /** Leaves the active theme (or its parent) out of this request: none is loaded. Returns false for a theme that isn't in use. */
+    public static function leave_out_theme($item)
+    {
+        if (in_array($item, [get_option('stylesheet'), get_option('template')], true)) {
             $none = fn () => 'site-mcp-left-out';
             add_filter('stylesheet', $none, PHP_INT_MAX);
             add_filter('template', $none, PHP_INT_MAX);
@@ -218,12 +229,15 @@ class Site_MCP_Update_Guard
             }, PHP_INT_MIN);
             return true;
         }
-        if ($kind === 'translation') {
-            [$type, $slug, $locale] = array_pad(explode('/', $item, 3), 3, '');
-            $domains = $type === 'core' ? ['default', 'admin', 'admin-network', 'continents-cities'] : [$slug];
-            add_filter('load_translation_file', fn ($file, $domain, $for) => in_array($domain, $domains, true) && $for === $locale ? '' : $file, PHP_INT_MAX, 3);
-            return true;
-        }
         return false;
+    }
+
+    /** Keeps a translation (type/slug/locale) from loading in this request. */
+    public static function leave_out_translation($item)
+    {
+        [$type, $slug, $locale] = array_pad(explode('/', $item, 3), 3, '');
+        $domains = $type === 'core' ? ['default', 'admin', 'admin-network', 'continents-cities'] : [$slug];
+        add_filter('load_translation_file', fn ($file, $domain, $for) => in_array($domain, $domains, true) && $for === $locale ? '' : $file, PHP_INT_MAX, 3);
+        return true;
     }
 }

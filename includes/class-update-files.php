@@ -23,41 +23,15 @@ class Site_MCP_Update_Files
      */
     public static function undo_paths(array $item)
     {
-        $paths = [];
-        if ($item['kind'] === 'plugin') {
-            $paths[] = dirname($item['item']) === '.' ? [WP_PLUGIN_DIR . '/' . $item['item'], 'file'] : [WP_PLUGIN_DIR . '/' . dirname($item['item']), 'dir'];
-        } elseif ($item['kind'] === 'theme') {
-            $paths[] = [get_theme_root($item['item']) . '/' . $item['item'], 'dir'];
-        } elseif ($item['kind'] === 'core') {
-            // WordPress's own files: not wp-config.php, and not wp-content, which its update leaves alone.
-            $paths[] = [ABSPATH . 'wp-admin', 'dir'];
-            $paths[] = [ABSPATH . 'wp-includes', 'dir'];
-            foreach (array_merge(glob(ABSPATH . '*.php') ?: [], [ABSPATH . 'license.txt', ABSPATH . 'readme.html']) as $file) {
-                if (basename($file) !== 'wp-config.php' && is_file($file)) {
-                    $paths[] = [$file, 'file'];
-                }
-            }
-        } else {
-            $type = explode('/', $item['item'])[0];
-            $paths[] = $type === 'core' ? [WP_LANG_DIR, 'files'] : [WP_LANG_DIR . "/{$type}s", 'files'];
-        }
+        $paths = call_user_func(Site_MCP_Update_Kinds::kinds()[$item['kind']]['paths'], $item['item']);
         return array_map(fn ($path) => [untrailingslashit(wp_normalize_path($path[0])), $path[1], file_exists($path[0])], $paths);
     }
 
     /** What an item's update may switch off, to switch it on again when it's put back. */
     public static function switched_on(array $item)
     {
-        if ($item['kind'] === 'plugin') {
-            return ['active' => is_plugin_active($item['item'])];
-        }
-        if ($item['kind'] === 'theme') {
-            return ['stylesheet' => get_stylesheet()];
-        }
-        if ($item['kind'] === 'core') {
-            // Its update switches off plugins it isn't compatible with, and upgrades the database.
-            return ['plugins' => (array) get_option('active_plugins', []), 'db_version' => (int) get_option('db_version')];
-        }
-        return [];
+        $on = Site_MCP_Update_Kinds::kinds()[$item['kind']]['switched_on'];
+        return $on ? call_user_func($on, $item['item']) : [];
     }
 
     /** WordPress's filesystem, writing directly. Throws if it would need FTP details. */
@@ -171,29 +145,9 @@ class Site_MCP_Update_Files
     /** After putting an item back: switches on again what its update switched off. */
     public static function switch_back_on(array $item)
     {
-        $undo = $item['undo'];
-        if ($item['kind'] === 'plugin') {
-            wp_clean_plugins_cache(false);
-            if ($undo['active'] && !is_plugin_active($item['item'])) {
-                $result = activate_plugin($item['item'], '', false, true);
-                if (is_wp_error($result)) {
-                    throw new Site_MCP_Error("the files are back, but it couldn't be switched on again: " . $result->get_error_message());
-                }
-            }
-        } elseif ($item['kind'] === 'theme') {
-            wp_clean_themes_cache(false);
-            if (get_stylesheet() !== $undo['stylesheet']) {
-                switch_theme($undo['stylesheet']); // Its update renamed the active theme's folder.
-            }
-        } elseif ($item['kind'] === 'core') {
-            wp_clean_plugins_cache(false);
-            $off = array_diff($undo['plugins'], (array) get_option('active_plugins', []));
-            foreach ($off as $file) {
-                $result = activate_plugin($file, '', false, true);
-                if (is_wp_error($result)) {
-                    throw new Site_MCP_Error("the files are back, but $file couldn't be switched on again: " . $result->get_error_message());
-                }
-            }
+        $back = Site_MCP_Update_Kinds::kinds()[$item['kind']]['switch_back_on'];
+        if ($back) {
+            call_user_func($back, $item['item'], $item['undo']);
         }
     }
 }

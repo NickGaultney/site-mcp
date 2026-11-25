@@ -10,20 +10,144 @@ defined('ABSPATH') || exit;
 class Site_MCP_Update_Kinds
 {
     /**
-     * Kinds of item, in the order they're updated. Each collects the items
-     * that have an update: [item (its id), name, from, to, package (whether a
-     * download is offered)]. Download addresses aren't kept: premium plugins
-     * put licence keys in them. "apply" runs WordPress's upgrader for one item
-     * in a live run, callable(array $item): null, or why it couldn't.
+     * Kinds of item, in the order they're updated, and what's particular to
+     * each. Everything that differs by kind is here, so the run, its undo and
+     * its crash safety treat them alike. Each takes an item's id unless it says
+     * otherwise, and those that a kind doesn't need are null:
+     *
+     * - collect(): the items that have an update: [item (its id), name, from,
+     *   to, package (whether a download is offered)];
+     * - apply(array $item): runs WordPress's upgrader for one item in a live
+     *   run, and returns null, or why it couldn't;
+     * - paths: what its update can change, to copy aside: [[path, how]], how
+     *   being "dir" (the folder and everything in it), "file", or "files" (the
+     *   files in a folder, not its subfolders);
+     * - switched_on: what its update may switch off, to switch on again when
+     *   it's put back;
+     * - switch_back_on($item, $undo): does that, after it's put back. Throws if it can't;
+     * - installed: the version on disk now, or '';
+     * - leave_out: keeps it from loading in a request whose update crashes
+     *   every page (see Site_MCP_Update_Guard). Returns whether it did.
      */
     public static function kinds()
     {
         return [
-            'core'        => ['collect' => [__CLASS__, 'core_updates'], 'apply' => fn ($item) => self::upgrade_core($item['to'])],
-            'plugin'      => ['collect' => [__CLASS__, 'plugin_updates'], 'apply' => fn ($item) => self::upgrade_plugin($item['item'])],
-            'theme'       => ['collect' => [__CLASS__, 'theme_updates'], 'apply' => fn ($item) => self::upgrade_theme($item['item'])],
-            'translation' => ['collect' => [__CLASS__, 'translation_updates'], 'apply' => fn ($item) => self::upgrade_translation($item['item'])],
+            'core'        => [
+                'collect'        => [__CLASS__, 'core_updates'],
+                'apply'          => fn ($item) => self::upgrade_core($item['to']),
+                'paths'          => [__CLASS__, 'core_paths'],
+                'switched_on'    => [__CLASS__, 'core_switched_on'],
+                'switch_back_on' => [__CLASS__, 'core_back_on'],
+                'installed'      => fn () => (string) get_bloginfo('version'),
+                'leave_out'      => null, // Nothing can leave WordPress itself out: recover.php puts it back.
+            ],
+            'plugin'      => [
+                'collect'        => [__CLASS__, 'plugin_updates'],
+                'apply'          => fn ($item) => self::upgrade_plugin($item['item']),
+                'paths'          => [__CLASS__, 'plugin_paths'],
+                'switched_on'    => fn ($file) => ['active' => is_plugin_active($file)],
+                'switch_back_on' => [__CLASS__, 'plugin_back_on'],
+                'installed'      => [__CLASS__, 'plugin_installed'],
+                'leave_out'      => [Site_MCP_Update_Guard::class, 'leave_out_plugin'],
+            ],
+            'theme'       => [
+                'collect'        => [__CLASS__, 'theme_updates'],
+                'apply'          => fn ($item) => self::upgrade_theme($item['item']),
+                'paths'          => fn ($stylesheet) => [[get_theme_root($stylesheet) . '/' . $stylesheet, 'dir']],
+                'switched_on'    => fn () => ['stylesheet' => get_stylesheet()],
+                'switch_back_on' => [__CLASS__, 'theme_back_on'],
+                'installed'      => [__CLASS__, 'theme_installed'],
+                'leave_out'      => [Site_MCP_Update_Guard::class, 'leave_out_theme'],
+            ],
+            'translation' => [
+                'collect'        => [__CLASS__, 'translation_updates'],
+                'apply'          => fn ($item) => self::upgrade_translation($item['item']),
+                'paths'          => [__CLASS__, 'translation_paths'],
+                'switched_on'    => null,
+                'switch_back_on' => null,
+                'installed'      => null,
+                'leave_out'      => [Site_MCP_Update_Guard::class, 'leave_out_translation'],
+            ],
         ];
+    }
+
+    /* ---------- What's particular to each kind (see kinds()) ---------- */
+
+    /** WordPress's own files: not wp-config.php, and not wp-content, which its update leaves alone. */
+    public static function core_paths()
+    {
+        $paths = [[ABSPATH . 'wp-admin', 'dir'], [ABSPATH . 'wp-includes', 'dir']];
+        foreach (array_merge(glob(ABSPATH . '*.php') ?: [], [ABSPATH . 'license.txt', ABSPATH . 'readme.html']) as $file) {
+            if (basename($file) !== 'wp-config.php' && is_file($file)) {
+                $paths[] = [$file, 'file'];
+            }
+        }
+        return $paths;
+    }
+
+    /** WordPress's update switches off plugins it isn't compatible with, and upgrades the database. */
+    public static function core_switched_on()
+    {
+        return ['plugins' => (array) get_option('active_plugins', []), 'db_version' => (int) get_option('db_version')];
+    }
+
+    public static function core_back_on($item, array $undo)
+    {
+        wp_clean_plugins_cache(false);
+        $off = array_diff($undo['plugins'], (array) get_option('active_plugins', []));
+        foreach ($off as $file) {
+            $result = activate_plugin($file, '', false, true);
+            if (is_wp_error($result)) {
+                throw new Site_MCP_Error("the files are back, but $file couldn't be switched on again: " . $result->get_error_message());
+            }
+        }
+    }
+
+    /** A plugin's folder, or its file for a plugin that's a single file. */
+    public static function plugin_paths($file)
+    {
+        return [dirname($file) === '.' ? [WP_PLUGIN_DIR . '/' . $file, 'file'] : [WP_PLUGIN_DIR . '/' . dirname($file), 'dir']];
+    }
+
+    public static function plugin_back_on($file, array $undo)
+    {
+        wp_clean_plugins_cache(false);
+        if ($undo['active'] && !is_plugin_active($file)) {
+            $result = activate_plugin($file, '', false, true);
+            if (is_wp_error($result)) {
+                throw new Site_MCP_Error("the files are back, but it couldn't be switched on again: " . $result->get_error_message());
+            }
+        }
+    }
+
+    public static function plugin_installed($file)
+    {
+        if (!is_file(WP_PLUGIN_DIR . '/' . $file)) {
+            return '';
+        }
+        require_once ABSPATH . 'wp-admin/includes/plugin.php';
+        return (string) get_plugin_data(WP_PLUGIN_DIR . '/' . $file, false, false)['Version'];
+    }
+
+    public static function theme_back_on($stylesheet, array $undo)
+    {
+        wp_clean_themes_cache(false);
+        if (get_stylesheet() !== $undo['stylesheet']) {
+            switch_theme($undo['stylesheet']); // Its update renamed the active theme's folder.
+        }
+    }
+
+    public static function theme_installed($stylesheet)
+    {
+        $theme = wp_get_theme($stylesheet);
+        return $theme->exists() ? (string) $theme->get('Version') : '';
+    }
+
+    /** A translation's folder (its files, not the subfolders): languages/plugins, languages/themes, or languages itself for WordPress's own. */
+    public static function translation_paths($id)
+    {
+        $type = explode('/', $id)[0];
+        return [$type === 'core' ? [WP_LANG_DIR, 'files'] : [WP_LANG_DIR . "/{$type}s", 'files']];
     }
 
     /** Asks WordPress.org (and premium plugins' own updaters) what's new, without starting WordPress's own auto-updates. */
@@ -112,21 +236,8 @@ class Site_MCP_Update_Kinds
      */
     public static function installed_version(array $hold)
     {
-        switch ($hold['kind']) {
-            case 'plugin':
-                $file = WP_PLUGIN_DIR . '/' . $hold['item'];
-                if (!is_file($file)) {
-                    return '';
-                }
-                require_once ABSPATH . 'wp-admin/includes/plugin.php';
-                return (string) get_plugin_data($file, false, false)['Version'];
-            case 'theme':
-                $theme = wp_get_theme($hold['item']);
-                return $theme->exists() ? (string) $theme->get('Version') : '';
-            case 'core':
-                return (string) get_bloginfo('version');
-        }
-        return '';
+        $installed = self::kinds()[$hold['kind']]['installed'] ?? null;
+        return $installed ? (string) call_user_func($installed, $hold['item']) : '';
     }
 
     /**

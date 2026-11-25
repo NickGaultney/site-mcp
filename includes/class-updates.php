@@ -81,7 +81,7 @@ class Site_MCP_Updates
         add_filter('site_mcp_tick_running', fn ($running) => $running || (self::run()['status'] ?? '') === 'running');
         add_action('rest_api_init', [__CLASS__, 'routes']);
         // While the run makes the updates, WordPress's own auto-updates would make them unchecked.
-        foreach (['core', 'plugin', 'theme', 'translation'] as $type) {
+        foreach (array_keys(Site_MCP_Update_Kinds::kinds()) as $type) {
             add_filter("auto_update_$type", fn ($update, $item = null) => self::makes_updates() && self::manages($type, $item) ? false : $update, PHP_INT_MAX, 2);
         }
         // wp-admin installs translations straight after a plugin, theme or core update; the run does them as items of their own.

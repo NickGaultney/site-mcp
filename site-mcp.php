@@ -39,7 +39,7 @@ require SITE_MCP_DIR . 'class-fingerprint.php';
 require SITE_MCP_DIR . 'class-ai-check.php';
 require_once SITE_MCP_DIR . 'class-update-guard.php'; // The must-use update loader may have loaded it already.
 require SITE_MCP_DIR . 'class-update-files.php';
-require SITE_MCP_DIR . 'class-update-kinds.php';
+require_once SITE_MCP_DIR . 'class-update-kinds.php'; // The must-use update loader may have loaded it already.
 require SITE_MCP_DIR . 'class-update-check.php';
 require SITE_MCP_DIR . 'class-update-holds.php';
 require SITE_MCP_DIR . 'class-updates.php';
