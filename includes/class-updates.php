@@ -1181,6 +1181,10 @@ class Site_MCP_Updates
     /** Removes the copy set aside for a finished item. */
     private static function tidy(array &$item)
     {
+        if ($item['kind'] === 'core' && !empty($item['undo']['updates'])) {
+            self::upgrader_includes();
+            WP_Upgrader::release_lock('core_updater'); // Left if a request died part-way through the update.
+        }
         if (isset($item['undo']['copy'])) {
             try {
                 self::filesystem()->delete($item['undo']['copy'], true);
@@ -1562,6 +1566,8 @@ class Site_MCP_Updates
         $pick = fn (array $list, array $keys) => array_map(fn ($item) => array_intersect_key($item, array_flip($keys)), $list);
         return [
             'versions' => ['site_mcp' => SITE_MCP_VERSION, 'wordpress' => self::wordpress_version(), 'php' => PHP_VERSION],
+            // Where the hub asks for the item being updated to be put back, if the site stops answering during the run.
+            'recover'  => plugins_url('recover.php', SITE_MCP_FILE),
             'run'      => array_filter([
                 'id'       => $run['id'],
                 'trigger'  => $run['trigger'],

@@ -3,13 +3,6 @@
 
 load_everywhere(__DIR__ . '/fixtures/die-mid-update.php');
 
-/** How many times the site's worker has died part-way through an update. */
-function deaths()
-{
-    clearstatcache();
-    return is_file(SITE_MCP_TESTS_UPDATES . 'died') ? strlen(file_get_contents(SITE_MCP_TESTS_UPDATES . 'died')) : 0;
-}
-
 test('a worker that dies part-way through an item is taken over later, and the item is put back and given up on after three tries', function () {
     live_updates();
     publish_plugin('fixture-dies', '1.0', signup('dies_signup'));

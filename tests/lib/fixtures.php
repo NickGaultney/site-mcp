@@ -429,3 +429,10 @@ function wait_until(callable $done, $message, $seconds = 60)
         usleep(200000);
     }
 }
+
+/** How many times the site's worker has died part-way through an update (tests/fixtures/die-mid-update.php). */
+function deaths()
+{
+    clearstatcache();
+    return is_file(SITE_MCP_TESTS_UPDATES . 'died') ? strlen(file_get_contents(SITE_MCP_TESTS_UPDATES . 'died')) : 0;
+}

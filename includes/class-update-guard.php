@@ -176,8 +176,9 @@ class Site_MCP_Update_Guard
             @touch($loading); // Removed once the request gets as far as the run. If it dies first, the next one leaves the item out.
             return;
         }
-        self::$left_out = (string) $state['item'];
-        self::leave_out((string) $state['kind'], (string) $state['item']);
+        if (self::leave_out((string) $state['kind'], (string) $state['item'])) {
+            self::$left_out = (string) $state['item'];
+        }
     }
 
     /** The key a request carries: form-encoded (the run's own requests) or in a JSON body (the hub's). */
@@ -190,7 +191,11 @@ class Site_MCP_Update_Guard
         return is_array($body) && is_string($body['key'] ?? null) ? $body['key'] : '';
     }
 
-    /** Keeps the item from loading in this request: a plugin isn't loaded, a theme's functions.php isn't, a translation isn't. WordPress itself can't be left out. */
+    /**
+     * Keeps the item from loading in this request: a plugin isn't loaded, an
+     * active theme's functions.php isn't, a translation isn't. Returns whether
+     * anything was left out (WordPress itself can't be).
+     */
     private static function leave_out($kind, $item)
     {
         if ($kind === 'plugin') {
@@ -198,7 +203,9 @@ class Site_MCP_Update_Guard
             add_filter('option_active_plugins', $without, PHP_INT_MAX);
             // Only for loading them: afterwards the setting reads as it is.
             add_action('plugins_loaded', fn () => remove_filter('option_active_plugins', $without, PHP_INT_MAX), PHP_INT_MIN);
-        } elseif ($kind === 'theme' && in_array($item, [get_option('stylesheet'), get_option('template')], true)) {
+            return true;
+        }
+        if ($kind === 'theme' && in_array($item, [get_option('stylesheet'), get_option('template')], true)) {
             $none = fn () => 'site-mcp-left-out';
             add_filter('stylesheet', $none, PHP_INT_MAX);
             add_filter('template', $none, PHP_INT_MAX);
@@ -209,10 +216,14 @@ class Site_MCP_Update_Guard
                     wp_set_template_globals();
                 }
             }, PHP_INT_MIN);
-        } elseif ($kind === 'translation') {
+            return true;
+        }
+        if ($kind === 'translation') {
             [$type, $slug, $locale] = array_pad(explode('/', $item, 3), 3, '');
             $domains = $type === 'core' ? ['default', 'admin', 'admin-network', 'continents-cities'] : [$slug];
             add_filter('load_translation_file', fn ($file, $domain, $for) => in_array($domain, $domains, true) && $for === $locale ? '' : $file, PHP_INT_MAX, 3);
+            return true;
         }
+        return false;
     }
 }
