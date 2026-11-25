@@ -103,9 +103,14 @@ class Site_MCP_Security_Plugins
     }
 
     /**
-     * Plugins and themes that WordPress's own background updater would update
-     * outside the nightly run, by what turns it on: {source: [names]}. Excluded
-     * items are left to the owner, so they aren't counted.
+     * WordPress, plugins and themes that WordPress's own background updater
+     * would still update outside the nightly run, by what turns it on:
+     * {source: [names]}. While the run makes the updates, Site MCP turns
+     * WordPress's own updates off for everything it manages (its filters at
+     * PHP_INT_MAX, Site_MCP_Updates::boot()), so what's left here is code that
+     * overrides that. Site MCP's own callbacks are never named, and Site MCP
+     * itself (it updates from its own releases) is left out. Excluded items
+     * are left to the owner, so they aren't counted.
      */
     public static function auto_updates()
     {
@@ -136,6 +141,14 @@ class Site_MCP_Security_Plugins
             }
             $by[$source][] = $name;
         };
+        // Core's own choice (minor releases, the major-updates setting) is taken as yes: only whether something overrides the run matters.
+        $offer = (object) ['current' => get_bloginfo('version'), 'version' => get_bloginfo('version'), 'locale' => get_locale()];
+        foreach ((array) (get_site_transient('update_core')->updates ?? []) as $update) {
+            $offer = in_array($update->response ?? '', ['upgrade', 'autoupdate'], true) ? $update : $offer;
+        }
+        if (apply_filters('auto_update_core', true, $offer)) {
+            $by[implode(', ', self::hooked('auto_update_core')) ?: 'WordPress\'s own automatic updates'][] = 'WordPress';
+        }
         $updates = get_site_transient('update_plugins');
         $toggled = (array) get_site_option('auto_update_plugins', []);
         foreach (self::plugins() as $file => $plugin) {
@@ -320,8 +333,8 @@ add_action('site_mcp_register_audits', function () {
         'section'  => 'security',
         'severity' => 'warning',
         'title'    => 'Updates only by the nightly run',
-        // With the nightly updates off for this site, something else has to update it.
-        'applies'  => fn () => Site_MCP_Updates::enabled(),
+        // Only while the run makes the updates: with it off, or in a dry run, WordPress's own updates are meant to carry on.
+        'applies'  => fn () => Site_MCP_Updates::makes_updates(),
         'run'      => function () {
             $findings = [];
             $auto = Site_MCP_Security_Plugins::auto_updates();
@@ -329,7 +342,7 @@ add_action('site_mcp_register_audits', function () {
                 $findings[] = [
                     'id'          => 'outside_auto_updates',
                     'title'       => 'Something besides the nightly updates updates plugins or themes',
-                    'explanation' => 'WordPress\'s own background updates are turned on for these, so they can update at any time, without the backup, layout check and automatic rollback of Site MCP\'s nightly updates, and an update that breaks a page stays broken. Turn off automatic updates for them in Plugins (or Themes), or in the plugin or host setting that turns them on, and leave updates to the nightly run.',
+                    'explanation' => 'WordPress\'s own background updates are still turned on for these, so they can update at any time, without the backup, layout check and automatic rollback of Site MCP\'s nightly updates, and an update that breaks a page stays broken. Site MCP turns WordPress\'s own updates off while its nightly updates run, but the code named here turns them back on: switch off its automatic-update setting (or ask the host, for a must-use plugin), and leave updates to the nightly run.',
                     'items'       => array_map(fn ($source, $names) => $source . ': ' . Site_MCP_Security_Plugins::names($names), array_keys($auto), $auto),
                 ];
             }

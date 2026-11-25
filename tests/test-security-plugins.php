@@ -45,9 +45,13 @@ function directory_requests(callable $fn, $offline = false)
 
 test('a fresh site passes every plugin check', function () {
     $report = plugins_run();
-    foreach (['Inactive plugins', 'Plugins still maintained', 'Updates can be downloaded', 'Exclusions from the nightly updates', 'Updates only by the nightly run'] as $title) {
+    foreach (['Inactive plugins', 'Plugins still maintained', 'Updates can be downloaded', 'Exclusions from the nightly updates'] as $title) {
         assert_contains($title, $report['passed']);
     }
+    assert_true(!in_array('Updates only by the nightly run', $report['passed'], true), 'In a dry run WordPress\'s own updates carry on, so other updaters aren\'t checked');
+    live_updates();
+    assert_contains('Updates only by the nightly run', plugins_run()['passed'], 'Live: nothing but the run updates');
+    live_updates(false);
 });
 
 test('an inactive plugin is a warning naming it', function () {
@@ -166,19 +170,19 @@ test('each exclusion from the nightly updates is a warning, without the name of 
     assert_contains('Exclusions from the nightly updates', plugins_run()['passed']);
 });
 
-test('WordPress\'s own automatic updates, and a plugin that turns them on, are found', function () {
+test('in live mode WordPress\'s own automatic updates are off, but a plugin that turns them back on is found', function () {
+    live_updates();
     update_site_option('auto_update_plugins', ['fixture-fresh/fixture-fresh.php']);
-    $finding = plugin_finding(plugins_run(), 'outside_auto_updates');
-    assert_true($finding !== null, 'The automatic update toggle is found');
-    assert_same('warning', $finding['severity']);
-    assert_same(['WordPress\'s own automatic updates (turned on in Plugins): Fixture Fresh'], array_column($finding['items'], 'label'));
+    assert_contains('Updates only by the nightly run', plugins_run()['passed'], 'Site MCP turns the Plugins screen\'s automatic updates off itself');
     delete_site_option('auto_update_plugins');
 
-    publish_plugin('fixture-updater', '1.0', "add_filter('auto_update_plugin', function (\$update, \$item) { return (\$item->slug ?? '') === 'fixture-old' ? true : \$update; }, 10, 2);");
+    // After Site MCP's own filter, which turns WordPress's updates off at PHP_INT_MAX.
+    publish_plugin('fixture-updater', '1.0', "add_filter('auto_update_plugin', function (\$update, \$item) { return (\$item->slug ?? '') === 'fixture-old' ? true : \$update; }, PHP_INT_MAX, 2);");
     install_plugin('fixture-updater', '1.0');
     $finding = plugin_finding(plugins_run(), 'outside_auto_updates');
     assert_true($finding !== null, 'The plugin forcing updates is found');
-    assert_same(['Fixture Updater: Fixture Old'], array_column($finding['items'], 'label'));
+    assert_same('warning', $finding['severity']);
+    assert_same(['Fixture Updater: Fixture Old'], array_column($finding['items'], 'label'), 'Only the forced plugin, named by what forces it; never Site MCP');
     deactivate_plugins('fixture-updater/fixture-updater.php');
 });
 
