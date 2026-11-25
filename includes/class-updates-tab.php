@@ -57,7 +57,7 @@ class Site_MCP_Updates_Tab
     public static function clear_hold()
     {
         $item = sanitize_text_field(wp_unslash($_POST['item'] ?? ''));
-        self::handle('site_mcp_updates_clear_hold', 'updates_clear_hold', ['item' => $item], fn () => Site_MCP_Updates::clear_hold($item));
+        self::handle('site_mcp_updates_clear_hold', 'updates_clear_hold', ['item' => $item], fn () => Site_MCP_Update_Holds::clear_hold($item));
     }
 
     /**
@@ -210,7 +210,7 @@ class Site_MCP_Updates_Tab
         ?>
         <section class="smcpc-card" id="smcpc-updates-held">
             <h2>Held</h2>
-            <p class="smcpc-muted">An update that broke the site and was put back is held: it's retried in each of the next <?php echo (int) Site_MCP_Updates::HOLD_RETRIES; ?> runs, then left alone until the hold is cleared or a newer version comes out. Clear a hold once the cause is fixed, to have it tried again tonight.</p>
+            <p class="smcpc-muted">An update that broke the site and was put back is held: it's retried in each of the next <?php echo (int) Site_MCP_Update_Holds::RETRIES; ?> runs, then left alone until the hold is cleared or a newer version comes out. Clear a hold once the cause is fixed, to have it tried again tonight.</p>
             <?php if (!$status['held']) : ?>
                 <p class="smcpc-empty">Nothing is held.</p>
             <?php else : ?>
@@ -220,7 +220,7 @@ class Site_MCP_Updates_Tab
                             <div class="smcpc-update__head">
                                 <strong><?php echo esc_html($hold['name']); ?></strong>
                                 <span class="smcpc-muted"><?php echo esc_html($hold['version']); ?></span>
-                                <span class="smcpc-status"><?php echo esc_html(sprintf('Retried %d of %d times', min($hold['attempts'] - 1, Site_MCP_Updates::HOLD_RETRIES), Site_MCP_Updates::HOLD_RETRIES)); ?></span>
+                                <span class="smcpc-status"><?php echo esc_html(sprintf('Retried %d of %d times', min($hold['attempts'] - 1, Site_MCP_Update_Holds::RETRIES), Site_MCP_Update_Holds::RETRIES)); ?></span>
                             </div>
                             <p class="smcpc-muted"><?php echo esc_html('Held since ' . $hold['since'] . ', last tried ' . $hold['last_tried'] . '. ' . $hold['message']); ?></p>
                             <?php self::button('site_mcp_updates_clear_hold', ['item' => $hold['item']], 'Clear hold'); ?>

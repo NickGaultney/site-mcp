@@ -39,7 +39,7 @@ add_action('site_mcp_register_tools', function () {
         ],
         'required'    => ['item'],
         'run'         => function ($args) {
-            $message = Site_MCP_Updates::clear_hold($args['item']);
+            $message = Site_MCP_Update_Holds::clear_hold($args['item']);
             return ['message' => $message, 'held' => Site_MCP_Updates::status()['held']];
         },
     ]);

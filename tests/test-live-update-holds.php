@@ -114,13 +114,13 @@ test('a dry run leaves holds as they are, and says what a live run would do with
     publish_plugin('fixture-dry', '2.1', signup('dry_signup'));
     install_plugin('fixture-dry', '2.1');
     plugin_updates();
-    $holds = Site_MCP_Updates::holds();
+    $holds = Site_MCP_Update_Holds::holds();
     live_updates(false);
     $run = live_run();
     live_updates();
 
     assert_same(true, $run['dry_run']);
-    assert_same($holds, Site_MCP_Updates::holds(), 'Nothing about the holds changed');
+    assert_same($holds, Site_MCP_Update_Holds::holds(), 'Nothing about the holds changed');
     assert_contains("Fixture Dry no longer has an update waiting, so a live run would stop holding it.", array_column(run_log(), 'message'));
 });
 

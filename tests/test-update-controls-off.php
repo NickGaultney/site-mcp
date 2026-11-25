@@ -99,7 +99,7 @@ test("with the constant set, a held plugin's known vulnerability still reaches t
     publish_vulnerabilities([['type' => 'plugin', 'slug' => 'fixture-exposed', 'name' => 'Fixture Exposed', 'to' => '1.0', 'fixed' => '2.0', 'cve' => 'CVE-2026-0116', 'title' => 'Fixture Exposed <= 1.0 - Stored XSS']]);
     // Held from before the run was turned off.
     $file = 'fixture-exposed/fixture-exposed.php';
-    update_option(Site_MCP_Updates::HOLDS, [$file => ['kind' => 'plugin', 'item' => $file, 'name' => 'Fixture Exposed', 'version' => '2.0', 'since' => time() - DAY_IN_SECONDS, 'last' => time() - DAY_IN_SECONDS, 'attempts' => 4, 'message' => 'Broke the home page.']], false);
+    update_option(Site_MCP_Update_Holds::OPTION, [$file => ['kind' => 'plugin', 'item' => $file, 'name' => 'Fixture Exposed', 'version' => '2.0', 'since' => time() - DAY_IN_SECONDS, 'last' => time() - DAY_IN_SECONDS, 'attempts' => 4, 'message' => 'Broke the home page.']], false);
 
     for ($i = 0; $i < 10; $i++) {
         run_cron('site_mcp_audits_nightly');
