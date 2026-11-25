@@ -562,16 +562,20 @@ class Site_MCP_Updates
         $count = count($run['items']);
         $message = sprintf(_n('Found %d update', 'Found %d updates', $count), $count) . ($run['skipped'] ? sprintf(', and left out %d.', count($run['skipped'])) : '.');
         self::log($run, ['step' => 'plan'], 'ok', $message);
-        // A held item with no update waiting any more (updated by hand, say) has nothing left to hold back.
+        // A held item with no update waiting any more (updated by hand, say) has nothing left to hold back. A dry run changes nothing, so it only says so.
         foreach (self::holds() as $id => $hold) {
             if (!isset($offered[$id])) {
-                self::release($id);
-                self::log($run, ['item' => $id], 'ok', "{$hold['name']} no longer has an update waiting, so it isn't held any more.");
+                $message = $run['dry_run'] ? "{$hold['name']} no longer has an update waiting, so a live run would stop holding it." : "{$hold['name']} no longer has an update waiting, so it isn't held any more.";
             } elseif (self::held_for_good($hold) && self::newer($offered[$id], $hold)) {
                 // The author may have fixed what broke: the new version gets its own tries.
-                self::release($id);
-                self::log($run, ['item' => $id], 'ok', "{$hold['name']} {$offered[$id]} is out, newer than the {$hold['version']} that failed, so it isn't held any more and is tried again.");
+                $message = "{$hold['name']} {$offered[$id]} is out, newer than the {$hold['version']} that failed, so " . ($run['dry_run'] ? 'a live run would stop holding it and try it again.' : "it isn't held any more and is tried again.");
+            } else {
+                continue;
             }
+            if (!$run['dry_run']) {
+                self::release($id);
+            }
+            self::log($run, ['item' => $id], 'ok', $message);
         }
         foreach ($run['skipped'] as $item) {
             self::log($run, ['item' => $item['item']], 'ok', "Left out {$item['name']}: {$item['reason']}");

@@ -100,6 +100,30 @@ test('a hold is dropped once the item has no update waiting', function () {
     assert_contains("Fixture Manual no longer has an update waiting, so it isn't held any more.", array_column(run_log(), 'message'));
 });
 
+test('a dry run leaves holds as they are, and says what a live run would do with them', function () {
+    publish_plugin('fixture-dry', '1.0', signup('dry_signup'));
+    install_plugin('fixture-dry', '1.0');
+    publish_plugin('fixture-dry', '2.0');
+    shortcode_page('Dry', '<!-- wp:shortcode -->[dry_signup]<!-- /wp:shortcode -->');
+    plugin_updates();
+    $file = 'fixture-dry/fixture-dry.php';
+    live_run();
+    assert_true(held($file) !== null, 'Held after breaking the page');
+
+    // Updated by hand, so a live run would let go of the hold.
+    publish_plugin('fixture-dry', '2.1', signup('dry_signup'));
+    install_plugin('fixture-dry', '2.1');
+    plugin_updates();
+    $holds = Site_MCP_Updates::holds();
+    live_updates(false);
+    $run = live_run();
+    live_updates();
+
+    assert_same(true, $run['dry_run']);
+    assert_same($holds, Site_MCP_Updates::holds(), 'Nothing about the holds changed');
+    assert_contains("Fixture Dry no longer has an update waiting, so a live run would stop holding it.", array_column(run_log(), 'message'));
+});
+
 test('a held plugin whose installed version has a known vulnerability reaches the hub as held_vulnerable', function () {
     connected();
     publish_plugin('fixture-exposed', '1.0', signup('exposed_signup'));
