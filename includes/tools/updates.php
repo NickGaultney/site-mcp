@@ -33,7 +33,7 @@ add_action('site_mcp_register_tools', function () {
     Site_MCP_Tools::add('updates_clear_hold', [
         'group'       => 'audits',
         'cap'         => 'manage_options',
-        'description' => 'Clear the hold on an item that failed in the nightly update run (updates_status lists them under held, with why), so the next run tries it again with 3 fresh tries. Clear a hold once the cause is fixed or the owner wants it retried; an item held for good is also tried again on its own when a newer version than the one that failed comes out.',
+        'description' => 'Clear the hold on an item that failed in the nightly update run (updates_status lists them under held, with why), so the next run tries it again, with 3 fresh retries on the nights after. Clear a hold once the cause is fixed or the owner wants it retried; an item held for good is also tried again on its own when a newer version than the one that failed comes out.',
         'properties'  => [
             'item' => ['type' => 'string', 'description' => 'The item as updates_status shows it under held: a plugin\'s file ("akismet/akismet.php"), or a theme\'s folder.'],
         ],

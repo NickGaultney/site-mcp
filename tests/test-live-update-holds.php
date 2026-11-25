@@ -25,7 +25,7 @@ function held($file)
     return array_column(tool('updates_status')['held'], null, 'item')[$file] ?? null;
 }
 
-test('a held item is tried again in the next two runs, then stays held until the hold is cleared', function () {
+test('a held item is retried on each of the next three runs, then stays held until the hold is cleared', function () {
     live_updates();
     publish_plugin('fixture-flaky', '1.0', signup('flaky_signup'));
     install_plugin('fixture-flaky', '1.0');
@@ -36,7 +36,7 @@ test('a held item is tried again in the next two runs, then stays held until the
 
     $first = live_run();
     assert_same('rolled_back', run_item($first, $file)['status'], run_item($first, $file)['message']);
-    assert_contains('tried again in the next run (it has failed 1 of 3 tries)', run_item($first, $file)['message']);
+    assert_contains('retried in the next run (retry 1 of 3)', run_item($first, $file)['message']);
     $since = held($file)['since'];
 
     $second = live_run();
@@ -46,14 +46,18 @@ test('a held item is tried again in the next two runs, then stays held until the
 
     $third = live_run();
     assert_same(3, held($file)['attempts']);
-    assert_contains('failed 3 runs in a row, so it stays held until the hold is cleared', run_item($third, $file)['message']);
+    assert_contains('retried in the next run (retry 3 of 3)', run_item($third, $file)['message']);
 
     $fourth = live_run();
-    assert_true(!in_array($file, array_column($fourth['items'], 'item'), true), 'Not tried a fourth time');
-    $reason = array_column($fourth['skipped'], 'reason', 'item')[$file] ?? '';
+    assert_same(4, held($file)['attempts']);
+    assert_contains('failed 4 runs in a row (the first try and 3 retries), so it stays held until the hold is cleared', run_item($fourth, $file)['message']);
+
+    $fifth = live_run();
+    assert_true(!in_array($file, array_column($fifth['items'], 'item'), true), 'Not tried a fifth time');
+    $reason = array_column($fifth['skipped'], 'reason', 'item')[$file] ?? '';
     assert_contains('Held since', $reason);
-    assert_contains('failed 3 runs in a row', $reason);
-    assert_same(3, held($file)['attempts']);
+    assert_contains('failed 4 runs in a row', $reason);
+    assert_same(4, held($file)['attempts']);
     assert_same('1.0', plugin_version($file));
 });
 

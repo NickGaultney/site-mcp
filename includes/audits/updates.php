@@ -34,13 +34,13 @@ add_action('site_mcp_register_audits', function () {
             if (!$holds) {
                 return null;
             }
-            $stuck = count(array_filter($holds, fn ($hold) => $hold['attempts'] >= Site_MCP_Updates::HOLD_TRIES));
+            $stuck = count(array_filter($holds, [Site_MCP_Updates::class, 'held_for_good']));
             return [
                 'title'       => count($holds) === 1 ? "{$holds[0]['name']}'s update is held" : count($holds) . ' updates are held',
-                'explanation' => 'An update that broke a key page, or failed to install, was put back to the version before and held. A held update is tried again in the next runs, ' . Site_MCP_Updates::HOLD_TRIES . ' in all, then left alone until the hold is cleared or a newer version comes out.'
+                'explanation' => 'An update that broke a key page, or failed to install, was put back to the version before and held. A held update is retried in each of the next ' . Site_MCP_Updates::HOLD_RETRIES . ' runs, then left alone until the hold is cleared or a newer version comes out.'
                     . ($stuck ? ' ' . ($stuck === 1 ? 'One has' : "$stuck have") . ' failed every try, so it stays on the old version, without the new version\'s fixes, until someone looks at why.' : '')
                     . ' Each one below says what went wrong. Clear a hold on this tab once the cause is fixed.',
-                'items'       => array_map(fn ($hold) => ['label' => sprintf('%s %s (failed %d of %d tries): %s', $hold['name'], $hold['version'], $hold['attempts'], Site_MCP_Updates::HOLD_TRIES, $hold['message'])], $holds),
+                'items'       => array_map(fn ($hold) => ['label' => sprintf('%s %s (retried %d of %d times): %s', $hold['name'], $hold['version'], min($hold['attempts'] - 1, Site_MCP_Updates::HOLD_RETRIES), Site_MCP_Updates::HOLD_RETRIES, $hold['message'])], $holds),
             ];
         },
     ]);

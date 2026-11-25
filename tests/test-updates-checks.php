@@ -51,7 +51,7 @@ test('an update that was put back is held, which is a warning on the tab and on 
     $finding = updates_finding($report, 'updates_held');
     assert_true($finding !== null, wp_json_encode($report['findings']));
     assert_same(['warning', "Fixture Shortcode's update is held"], [$finding['severity'], $finding['title']]);
-    assert_contains('Fixture Shortcode 2.0 (failed 1 of 3 tries): Updated Fixture Shortcode from 1.0 to 2.0, but the layout check failed', $finding['items'][0]['label']);
+    assert_contains('Fixture Shortcode 2.0 (retried 0 of 3 times): Updated Fixture Shortcode from 1.0 to 2.0, but the layout check failed', $finding['items'][0]['label']);
     assert_true($report['score'] < 100 && $report['score'] > 0, "A warning lowers the score: {$report['score']}");
     assert_same(null, updates_finding($report, 'update_rollback_failed'), 'Putting it back worked');
     assert_contains('Broken updates undone', $report['passed']);

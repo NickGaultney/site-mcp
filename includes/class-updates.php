@@ -34,8 +34,8 @@ defined('ABSPATH') || exit;
  * While a live run makes the updates, WordPress's own auto-updates are off
  * for everything it manages, so nothing is updated unchecked.
  *
- * An item that fails is held: tried again in the next runs, HOLD_TRIES runs in
- * all, then left alone until the hold is cleared or a newer version comes out.
+ * An item that fails is held: retried in each of the next HOLD_RETRIES runs,
+ * then left alone until the hold is cleared or a newer version comes out.
  *
  * The site's owner (and their Claude) can exclude plugins and themes, move the
  * run to another time of day and clear holds, but not turn the run off: only
@@ -51,8 +51,8 @@ class Site_MCP_Updates
     const WORK = 'site_mcp_updates_work';
     /** Items held back after failing, by item id (autoload off). Kept apart from the run, so a tool can clear a hold while a run is going. */
     const HOLDS = 'site_mcp_updates_holds';
-    /** How many runs in a row a failing item is tried, before it stays held until the hold is cleared. */
-    const HOLD_TRIES = 3;
+    /** How many more runs a held item is retried in, after the one it first failed in, before it stays held until the hold is cleared. */
+    const HOLD_RETRIES = 3;
     /** Item statuses that hold the item. */
     const HOLD_STATUSES = ['failed', 'rolled_back', 'rolled_back_db', 'rollback_failed'];
     /**
@@ -567,7 +567,7 @@ class Site_MCP_Updates
             if (!isset($offered[$id])) {
                 self::release($id);
                 self::log($run, ['item' => $id], 'ok', "{$hold['name']} no longer has an update waiting, so it isn't held any more.");
-            } elseif ($hold['attempts'] >= self::HOLD_TRIES && self::newer($offered[$id], $hold)) {
+            } elseif (self::held_for_good($hold) && self::newer($offered[$id], $hold)) {
                 // The author may have fixed what broke: the new version gets its own tries.
                 self::release($id);
                 self::log($run, ['item' => $id], 'ok', "{$hold['name']} {$offered[$id]} is out, newer than the {$hold['version']} that failed, so it isn't held any more and is tried again.");
@@ -1500,9 +1500,15 @@ class Site_MCP_Updates
         ];
         $holds[$item['item']] = $hold;
         update_option(self::HOLDS, $holds, false);
-        return $hold['attempts'] < self::HOLD_TRIES
-            ? "It's held, and tried again in the next run (it has failed {$hold['attempts']} of " . self::HOLD_TRIES . ' tries).'
-            : 'It has failed ' . self::HOLD_TRIES . ' runs in a row, so it stays held until the hold is cleared.';
+        return !self::held_for_good($hold)
+            ? "It's held, and retried in the next run (retry {$hold['attempts']} of " . self::HOLD_RETRIES . ').'
+            : "It has failed {$hold['attempts']} runs in a row (the first try and " . self::HOLD_RETRIES . ' retries), so it stays held until the hold is cleared.';
+    }
+
+    /** Whether a hold has used up its retries, so the item is left alone until it's cleared (or a newer version is out). */
+    public static function held_for_good(array $hold)
+    {
+        return $hold['attempts'] > self::HOLD_RETRIES;
     }
 
     /** Whether $version is newer than the version a hold failed at. */
@@ -1528,7 +1534,7 @@ class Site_MCP_Updates
         }
         $hold = $holds[$id];
         self::release($id);
-        return "{$hold['name']} isn't held any more: the next run tries {$hold['version']} (or whatever is newest) again, with " . self::HOLD_TRIES . ' tries before it\'s held again.';
+        return "{$hold['name']} isn't held any more: the next run tries {$hold['version']} (or whatever is newest) again, and retries it in up to " . self::HOLD_RETRIES . ' more runs before it\'s held for good.';
     }
 
     private static function release($id)
@@ -1753,8 +1759,8 @@ class Site_MCP_Updates
             }
         }
         $hold = self::holds()[$item['item']] ?? null;
-        if ($hold && $hold['attempts'] >= self::HOLD_TRIES && !self::newer($item['to'], $hold)) {
-            return sprintf('Held since %s: it failed %d runs in a row, so it\'s left alone until the hold is cleared. The last time: %s', wp_date('Y-m-d', $hold['since']), $hold['attempts'], $hold['message']);
+        if ($hold && self::held_for_good($hold) && !self::newer($item['to'], $hold)) {
+            return sprintf('Held since %s: it failed %d runs in a row (the first try and %d retries), so it\'s left alone until the hold is cleared. The last time: %s', wp_date('Y-m-d', $hold['since']), $hold['attempts'], self::HOLD_RETRIES, $hold['message']);
         }
         return null;
     }

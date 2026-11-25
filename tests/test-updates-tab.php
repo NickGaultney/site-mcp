@@ -63,7 +63,7 @@ test('the tab shows the last run item by item, and what is held and why, as upda
 
     $hold = $status['held'][0];
     $held = page_text($page, 'smcpc-updates-held');
-    assert_contains("Fixture Shortcode 2.0 Failed 1 of 3 tries Held since {$hold['since']}, last tried {$hold['last_tried']}. {$hold['message']}", $held);
+    assert_contains("Fixture Shortcode 2.0 Retried 0 of 3 times Held since {$hold['since']}, last tried {$hold['last_tried']}. {$hold['message']}", $held);
     assert_contains('Clear hold', $held);
 });
 

@@ -102,10 +102,10 @@ test('a hold cleared with updates_clear_hold is tried again in the next run', fu
     shortcode_page('Signups', '<!-- wp:shortcode -->[stuck_signup]<!-- /wp:shortcode --><!-- wp:shortcode -->[newer_signup]<!-- /wp:shortcode -->');
     plugin_updates();
     $file = 'fixture-stuck/fixture-stuck.php';
-    foreach ([1, 2, 3] as $night) {
+    foreach ([1, 2, 3, 4] as $night) {
         assert_same('rolled_back', run_item(run_tonight(), $file)['status'], "Night $night");
     }
-    assert_same(3, hold_of($file)['attempts'], 'Held for good');
+    assert_same(4, hold_of($file)['attempts'], 'Held for good');
     assert_contains('Held since', (string) skip_reason_of(run_tonight(), $file));
 
     $result = tool('updates_clear_hold', ['item' => $file]);
@@ -116,13 +116,13 @@ test('a hold cleared with updates_clear_hold is tried again in the next run', fu
 
     $item = run_item(run_tonight(), $file);
     assert_same('rolled_back', $item['status'], 'Tried again');
-    assert_contains('it has failed 1 of 3 tries', $item['message'], 'Its tries start again');
+    assert_contains('(retry 1 of 3)', $item['message'], 'Its retries start again');
     assert_contains("isn't held", tool_error('updates_clear_hold', ['item' => 'fixture-ok/fixture-ok.php']));
 });
 
 test('an item held for good is tried again when a newer version than the one that failed comes out', function () {
     $file = 'fixture-newer/fixture-newer.php';
-    assert_same(['2.0', 3], [hold_of($file)['version'], hold_of($file)['attempts']], 'Held for good after failing at 2.0');
+    assert_same(['2.0', 4], [hold_of($file)['version'], hold_of($file)['attempts']], 'Held for good after failing at 2.0');
 
     publish_plugin('fixture-newer', '2.1'); // Still broken.
     plugin_updates();
@@ -130,7 +130,7 @@ test('an item held for good is tried again when a newer version than the one tha
 
     $item = run_item($run, $file);
     assert_same(['rolled_back', '2.1'], [$item['status'], $item['to']], 'Tried at 2.1');
-    assert_contains('it has failed 1 of 3 tries', $item['message'], 'Its tries start again for the new version');
+    assert_contains('(retry 1 of 3)', $item['message'], 'Its retries start again for the new version');
     assert_same(['2.1', 1], [hold_of($file)['version'], hold_of($file)['attempts']]);
     assert_contains('Fixture Newer 2.1 is out', implode("\n", array_column(run_log(), 'message')));
 });
