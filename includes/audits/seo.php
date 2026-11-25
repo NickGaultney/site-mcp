@@ -107,7 +107,7 @@ class Site_MCP_Seo_Audit
     {
         $first = null;
         for ($hop = 0; $hop < 5; $hop++) {
-            $response = wp_remote_get(add_query_arg('site_mcp_nocache', time(), $url), ['timeout' => 5, 'redirection' => 0, 'cookies' => []]);
+            $response = Site_MCP_Seo::visit($url, ['timeout' => 5, 'redirection' => 0]);
             if (is_wp_error($response)) {
                 return $first === null ? null : ['status' => $first, 'final' => $url, 'shown' => false];
             }
@@ -128,7 +128,7 @@ class Site_MCP_Seo_Audit
     /** {status, body} for a URL fetched as a visitor, or null if the request failed. */
     private static function fetch($url)
     {
-        $response = wp_remote_get(add_query_arg('site_mcp_nocache', time(), $url), ['timeout' => self::TIMEOUT, 'redirection' => 3, 'cookies' => []]);
+        $response = Site_MCP_Seo::visit($url, ['timeout' => self::TIMEOUT]);
         return is_wp_error($response) ? null : ['status' => wp_remote_retrieve_response_code($response), 'body' => wp_remote_retrieve_body($response)];
     }
 

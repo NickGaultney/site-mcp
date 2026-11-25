@@ -88,7 +88,7 @@ add_action('site_mcp_register_audits', function () {
                 }
             }
             $url = Site_MCP_Llms::url();
-            $response = wp_remote_get(add_query_arg('site_mcp_nocache', time(), $url), ['timeout' => 15, 'redirection' => 0, 'cookies' => []]);
+            $response = Site_MCP_Seo::visit($url, ['timeout' => 15, 'redirection' => 0]);
             if (is_wp_error($response)) {
                 throw new Site_MCP_Error("Couldn't load $url: " . $response->get_error_message());
             }
@@ -149,7 +149,7 @@ add_action('site_mcp_register_audits', function () {
                 return $found;
             }
             $url = home_url('/robots.txt');
-            $response = wp_remote_get(add_query_arg('site_mcp_nocache', time(), $url), ['timeout' => 15, 'redirection' => 0, 'cookies' => []]);
+            $response = Site_MCP_Seo::visit($url, ['timeout' => 15, 'redirection' => 0]);
             if (is_wp_error($response)) {
                 throw new Site_MCP_Error("Couldn't load $url: " . $response->get_error_message());
             }

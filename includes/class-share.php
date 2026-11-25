@@ -70,26 +70,39 @@ class Site_MCP_Share
 
     private static function post($path, array $body, $auth = null)
     {
-        $args = ['timeout' => 20, 'headers' => ['Content-Type' => 'application/json'], 'body' => wp_json_encode($body)];
-        if ($auth) {
-            $args['headers']['Authorization'] = 'Bearer ' . $auth;
+        return self::json_request('POST', self::url() . $path, $body, (string) $auth, 20, 'the inbox at ' . self::url());
+    }
+
+    /**
+     * Sends a JSON request, with $token as its Bearer token unless it's '',
+     * and returns [HTTP status, decoded JSON body]. Throws Site_MCP_Error if
+     * $where (as the error names it) can't be reached. The hub's requests
+     * (Site_MCP_Hub::request) use it too.
+     */
+    public static function json_request($method, $url, ?array $body, $token, $timeout, $where)
+    {
+        $args = ['method' => $method, 'timeout' => $timeout, 'headers' => ['Accept' => 'application/json']];
+        if ($body !== null) {
+            $args['headers']['Content-Type'] = 'application/json';
+            $args['body'] = wp_json_encode($body);
         }
-        $response = wp_remote_post(self::url() . $path, $args);
+        if ($token !== '') {
+            $args['headers']['Authorization'] = 'Bearer ' . $token;
+        }
+        $response = wp_remote_request($url, $args);
         if (is_wp_error($response)) {
-            throw new Site_MCP_Error('Could not reach the inbox at ' . self::url() . ': ' . $response->get_error_message());
+            throw new Site_MCP_Error("Couldn't reach $where: " . $response->get_error_message());
         }
-        $code = (int) wp_remote_retrieve_response_code($response);
         $data = json_decode((string) wp_remote_retrieve_body($response), true);
-        return [$code, is_array($data) ? $data : []];
+        return [(int) wp_remote_retrieve_response_code($response), is_array($data) ? $data : []];
     }
 
     private static function register()
     {
-        global $wp_version;
         [$code, $data] = self::post('/v1/register', [
             'url'      => home_url('/'),
             'name'     => get_bloginfo('name'),
-            'versions' => ['site_mcp' => SITE_MCP_VERSION, 'wordpress' => $wp_version, 'php' => PHP_VERSION],
+            'versions' => Site_MCP_Hub::versions(),
         ]);
         if ($code !== 201 || empty($data['site_id']) || empty($data['key'])) {
             throw new Site_MCP_Error('The inbox did not register this site: ' . ($data['error'] ?? "HTTP $code"));
@@ -137,7 +150,6 @@ class Site_MCP_Share
     /** What the reviewer needs to know about the site, without naming it. */
     private static function context()
     {
-        global $wp_version;
         if (!function_exists('get_plugins')) {
             require_once ABSPATH . 'wp-admin/includes/plugin.php';
         }
@@ -148,10 +160,7 @@ class Site_MCP_Share
             }
         }
         $theme = wp_get_theme();
-        return [
-            'site_mcp'  => SITE_MCP_VERSION,
-            'wordpress' => $wp_version,
-            'php'       => PHP_VERSION,
+        return Site_MCP_Hub::versions() + [
             'server'    => self::scrub_text(sanitize_text_field($_SERVER['SERVER_SOFTWARE'] ?? '')),
             'theme'     => ['parent' => $theme->parent() ? $theme->get_template() : null, 'block_theme' => $theme->is_block_theme(), 'built_by_site_mcp' => is_dir(Site_MCP_Code::theme()->git_dir())],
             'plugins'   => $plugins,

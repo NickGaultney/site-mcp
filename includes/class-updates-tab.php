@@ -289,10 +289,9 @@ class Site_MCP_Updates_Tab
     {
         require_once ABSPATH . 'wp-admin/includes/plugin.php';
         $taken = array_flip(array_map(fn ($e) => "{$e['kind']}:{$e['item']}", $status['excluded']));
-        $own = [dirname(plugin_basename(SITE_MCP_FILE)), dirname(Site_MCP_Features::BASENAME)];
         $choices = ['Plugins' => [], 'Themes' => []];
         foreach (get_plugins() as $file => $plugin) {
-            if (!in_array(dirname($file), $own, true) && !isset($taken["plugin:$file"])) {
+            if (!Site_MCP_Updates::is_site_mcp($file) && dirname($file) !== dirname(Site_MCP_Features::BASENAME) && !isset($taken["plugin:$file"])) {
                 $choices['Plugins']["plugin:$file"] = $plugin['Name'];
             }
         }

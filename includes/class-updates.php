@@ -159,7 +159,13 @@ class Site_MCP_Updates
      */
     private static function manages($type, $item)
     {
-        return !($type === 'plugin' && dirname((string) ($item->plugin ?? '')) === dirname(plugin_basename(SITE_MCP_FILE)));
+        return !($type === 'plugin' && self::is_site_mcp((string) ($item->plugin ?? '')));
+    }
+
+    /** Whether a plugin file is Site MCP's own, which the run never updates: it updates itself from its own releases. */
+    public static function is_site_mcp($file)
+    {
+        return dirname($file) === dirname(plugin_basename(SITE_MCP_FILE));
     }
 
     /**
@@ -213,7 +219,7 @@ class Site_MCP_Updates
             return "$name is back in the nightly updates.";
         }
         [$kind, $id, $name] = self::find($item, $kind);
-        if ($kind === 'plugin' && dirname($id) === dirname(plugin_basename(SITE_MCP_FILE))) {
+        if ($kind === 'plugin' && self::is_site_mcp($id)) {
             throw new Site_MCP_Error('Site MCP is never updated by the nightly run; it has its own updates.');
         }
         $user = wp_get_current_user();
@@ -1073,7 +1079,7 @@ class Site_MCP_Updates
         $time = fn ($t) => isset($t) ? gmdate('Y-m-d\TH:i:s\Z', (int) $t) : null;
         $pick = fn (array $list, array $keys) => array_map(fn ($item) => array_intersect_key($item, array_flip($keys)), $list);
         return [
-            'versions' => ['site_mcp' => SITE_MCP_VERSION, 'wordpress' => Site_MCP_Update_Kinds::wordpress_version(), 'php' => PHP_VERSION],
+            'versions' => Site_MCP_Hub::versions(),
             // Where the hub asks for the item being updated to be put back, if the site stops answering during the run.
             'recover'  => plugins_url('recover.php', SITE_MCP_FILE),
             'run'      => array_filter([
@@ -1098,7 +1104,7 @@ class Site_MCP_Updates
     /** Why an item is left out of the run, or null. */
     private static function skip_reason(array $item, array $run)
     {
-        if ($item['kind'] === 'plugin' && dirname($item['item']) === dirname(plugin_basename(SITE_MCP_FILE))) {
+        if ($item['kind'] === 'plugin' && self::is_site_mcp($item['item'])) {
             return 'Site MCP is never updated by this run; it has its own updates.';
         }
         if ($item['kind'] === 'plugin' && $item['item'] === Site_MCP_Features::BASENAME) {

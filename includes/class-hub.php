@@ -145,10 +145,14 @@ class Site_MCP_Hub
         return self::status();
     }
 
-    /** Site MCP's, WordPress's and PHP's versions, as reports give them. */
+    /**
+     * Site MCP's, WordPress's and PHP's versions, as registrations and reports
+     * give them. WordPress's is read from its files, since an update in this
+     * request doesn't change the version it started with.
+     */
     public static function versions()
     {
-        return ['site_mcp' => SITE_MCP_VERSION, 'wordpress' => get_bloginfo('version'), 'php' => PHP_VERSION];
+        return ['site_mcp' => SITE_MCP_VERSION, 'wordpress' => Site_MCP_Update_Kinds::wordpress_version(), 'php' => PHP_VERSION];
     }
 
     /**
@@ -275,11 +279,10 @@ class Site_MCP_Hub
 
     private static function register()
     {
-        global $wp_version;
         [$code, $data] = self::request('POST', '/v1/status/register', [
             'url'      => home_url('/'),
             'name'     => wp_specialchars_decode(get_bloginfo('name'), ENT_QUOTES),
-            'versions' => ['site_mcp' => SITE_MCP_VERSION, 'wordpress' => $wp_version, 'php' => PHP_VERSION],
+            'versions' => self::versions(),
         ], false);
         if ($code !== 201 || empty($data['site_id']) || empty($data['token'])) {
             throw new Site_MCP_Error('The hub did not register this site: ' . ($data['error'] ?? "HTTP $code"));
@@ -374,19 +377,6 @@ class Site_MCP_Hub
      */
     public static function request($method, $path, ?array $body = null, $auth = true)
     {
-        $args = ['method' => $method, 'timeout' => 15, 'headers' => ['Accept' => 'application/json']];
-        if ($body !== null) {
-            $args['headers']['Content-Type'] = 'application/json';
-            $args['body'] = wp_json_encode($body);
-        }
-        if ($auth) {
-            $args['headers']['Authorization'] = 'Bearer ' . self::token();
-        }
-        $response = wp_remote_request(self::url() . $path, $args);
-        if (is_wp_error($response)) {
-            throw new Site_MCP_Error("Couldn't reach the hub at " . self::url() . ': ' . $response->get_error_message());
-        }
-        $data = json_decode((string) wp_remote_retrieve_body($response), true);
-        return [(int) wp_remote_retrieve_response_code($response), is_array($data) ? $data : []];
+        return Site_MCP_Share::json_request($method, self::url() . $path, $body, $auth ? self::token() : '', 15, 'the hub at ' . self::url());
     }
 }

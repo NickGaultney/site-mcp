@@ -22,8 +22,7 @@ class Site_MCP_Security_Plugins
     public static function plugins()
     {
         require_once ABSPATH . 'wp-admin/includes/plugin.php';
-        $own = [dirname(plugin_basename(SITE_MCP_FILE)), dirname(Site_MCP_Features::BASENAME)];
-        return array_filter(get_plugins(), fn ($file) => !in_array(dirname($file), $own, true), ARRAY_FILTER_USE_KEY);
+        return array_filter(get_plugins(), fn ($file) => !Site_MCP_Updates::is_site_mcp($file) && dirname($file) !== dirname(Site_MCP_Features::BASENAME), ARRAY_FILTER_USE_KEY);
     }
 
     /** A plugin's slug: its folder, or a single-file plugin's file name. */

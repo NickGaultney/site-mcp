@@ -172,7 +172,7 @@ class Site_MCP_Seo
         } else {
             $url = str_starts_with((string) $target, 'http') ? (string) $target : home_url('/' . ltrim((string) $target, '/'));
         }
-        $response = wp_remote_get(add_query_arg('site_mcp_nocache', time(), $url), ['timeout' => $timeout, 'redirection' => 3, 'cookies' => []]);
+        $response = self::visit($url, ['timeout' => $timeout]);
         if (is_wp_error($response)) {
             throw new Site_MCP_Error("Couldn't load $url: " . $response->get_error_message());
         }
@@ -182,6 +182,17 @@ class Site_MCP_Seo
             $headers[strtolower($name)] = implode(', ', (array) $value);
         }
         return ['status' => wp_remote_retrieve_response_code($response), 'url' => $url] + self::parse($html) + ['html' => $html, 'headers' => $headers];
+    }
+
+    /**
+     * Loads a page of this site as a logged-out visitor gets it, past page
+     * caches (with a query string they haven't seen). $args are
+     * wp_remote_get()'s (timeout 20 s and 3 redirects unless they say
+     * otherwise). Returns the response or a WP_Error.
+     */
+    public static function visit($url, array $args = [])
+    {
+        return wp_remote_get(add_query_arg('site_mcp_nocache', time(), $url), ['cookies' => []] + $args + ['timeout' => 20, 'redirection' => 3]);
     }
 
     /** The head tags in an HTML page; see page(). */
