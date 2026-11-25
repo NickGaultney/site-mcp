@@ -42,14 +42,14 @@ test("before the site is connected to the hub, the check says it couldn't check,
     $report = tool('audit_run', ['section' => 'security']);
     assert_contains('connected to the hub', (string) could_not_check($report));
     assert_true(!in_array('Known vulnerabilities in WordPress, plugins and themes', $report['passed'], true), 'Never listed as passed');
-    assert_same(29, $report['score'], "A check that couldn't run isn't scored");
+    assert_same(75, $report['score'], "A check that couldn't run isn't scored");
 });
 
 test("while the hub has no vulnerability data yet, the check says so instead of passing", function () {
     connect_to_hub();
     $report = tool('audit_run', ['section' => 'security']);
     assert_contains("The hub can't check for known vulnerabilities at the moment, so this wasn't checked: the hub has no vulnerability data yet.", (string) could_not_check($report));
-    assert_same(29, $report['score']);
+    assert_same(75, $report['score']);
 });
 
 test('a vulnerable plugin, theme and WordPress version are each a critical finding naming the vulnerability and the fixed version', function () {

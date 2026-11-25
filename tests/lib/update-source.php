@@ -11,6 +11,11 @@
  *
  * /_updates/wordfence is the test hub's Wordfence Intelligence feed:
  * updates/wordfence.json, written by publish_vulnerabilities().
+ *
+ * core/checksums/1.0/ answers with the checksums of the untouched WordPress
+ * the test site was copied from (for its version only), and
+ * plugins/info/1.2/ answers from updates/plugin-info/<slug>.json, written by
+ * publish_plugin_info(), or as WordPress.org does for a plugin it never had.
  */
 $updates = dirname($_SERVER['DOCUMENT_ROOT']) . '/updates/';
 $base = 'http://' . $_SERVER['HTTP_HOST'] . '/_updates/';
@@ -85,7 +90,7 @@ if (str_starts_with($route, 'plugins/update-check/')) {
         }
         $latest = end($versions);
         $item = [
-            'id'          => "site-mcp-tests/$slug",
+            'id'          => "w.org/plugins/$slug",
             'slug'        => $slug,
             'plugin'      => $plugin,
             'new_version' => $latest,
@@ -141,6 +146,37 @@ if (str_starts_with($route, 'plugins/update-check/')) {
         ];
     }
     echo json_encode(['offers' => $offers, 'translations' => []]);
+} elseif (str_starts_with($route, 'core/checksums/')) {
+    // The copy of WordPress every test site starts from (run.sh), hashed once per version.
+    $wordpress = dirname($_SERVER['DOCUMENT_ROOT'], 2) . '/wordpress';
+    include $wordpress . '/wp-includes/version.php';
+    if (($_GET['version'] ?? '') !== $wp_version) {
+        echo json_encode(['checksums' => false]);
+        return;
+    }
+    $cached = dirname($_SERVER['DOCUMENT_ROOT']) . "/core-checksums-$wp_version.json";
+    if (!is_file($cached)) {
+        $sums = [];
+        $files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($wordpress, FilesystemIterator::SKIP_DOTS));
+        foreach ($files as $file) {
+            $sums[substr($file->getPathname(), strlen($wordpress) + 1)] = md5_file($file->getPathname());
+        }
+        ksort($sums);
+        file_put_contents($cached . '.tmp', json_encode(['checksums' => $sums]));
+        rename($cached . '.tmp', $cached);
+    }
+    readfile($cached);
+} elseif (str_starts_with($route, 'plugins/info/')) {
+    $slug = preg_replace('/[^a-z0-9_-]/', '', strtolower((string) ($_GET['request']['slug'] ?? '')));
+    $file = $updates . "plugin-info/$slug.json";
+    if ($slug === '' || !is_file($file)) {
+        http_response_code(404);
+        echo json_encode(['error' => 'Plugin not found.']);
+        return;
+    }
+    $info = json_decode(file_get_contents($file), true);
+    http_response_code($info['status']);
+    echo json_encode($info['body']);
 } else {
     http_response_code(404);
     echo json_encode(['error' => "The fake update source has nothing at $route"]);

@@ -16,7 +16,7 @@ add_action('site_mcp_register_tools', function () {
     Site_MCP_Tools::add('updates_exclude', [
         'group'       => 'audits',
         'cap'         => 'manage_options',
-        'description' => 'Keep a plugin or theme out of the nightly update run, for example one the owner knows conflicts with something after updating, or let it back in (exclude: false). The run lists excluded items under skipped with the reason. An item left out also misses its security fixes, so exclude only what the owner asks for, and say why in note. updates_status lists the exclusions.',
+        'description' => 'Keep a plugin or theme out of the nightly update run, for example one the owner knows conflicts with something after updating, or let it back in (exclude: false). The run lists excluded items under skipped with the reason. An item left out also misses its security fixes, so exclude only what the owner asks for, and say why in note. updates_status lists the exclusions, and the security audit shows each one as a warning until it is removed.',
         'properties'  => [
             'item'    => ['type' => 'string', 'description' => 'The plugin\'s file as plugins_list shows it ("akismet/akismet.php") or its folder ("akismet"), or the theme\'s folder ("twentytwentyfive").'],
             'exclude' => ['type' => 'boolean', 'default' => true, 'description' => 'false lets it back into the run.'],

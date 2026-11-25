@@ -149,8 +149,9 @@ rm -f "$state/mail.jsonl"
 
 restore() {
     stop_hub
-    start_hub
+    # Before the hub starts: it downloads its vulnerability feed from updates/ straight away.
     rm -rf "$state/updates" "$state/theme-history" "$state/site-backups" "$state/mail.jsonl"
+    start_hub
     rsync -a --delete "$state/snapshot/" "$public/"
     sql -e "DROP DATABASE \`$db\`; CREATE DATABASE \`$db\`;"
     sql "$db" < "$state/snapshot.sql"

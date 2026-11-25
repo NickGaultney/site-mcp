@@ -236,6 +236,20 @@ function publish_vulnerabilities(array $vulns)
 }
 
 /**
+ * What WordPress.org's plugin directory says about $slug (plugins/info/1.2/,
+ * answered by the fake update source), e.g. ['last_updated' => '2021-03-04
+ * 5:06pm GMT'], or for a closed plugin ['error' => 'closed', 'closed' => true,
+ * 'closed_date' => '2021-01-30', 'reason' => 'security-issue', ...] with
+ * status 404. A slug with nothing published is "Plugin not found." (404).
+ */
+function publish_plugin_info($slug, array $body, $status = 200)
+{
+    wp_mkdir_p(SITE_MCP_TESTS_UPDATES . 'plugin-info');
+    $body += $status === 200 ? ['name' => ucwords(str_replace('-', ' ', $slug)), 'slug' => $slug, 'version' => '1.0'] : [];
+    file_put_contents(SITE_MCP_TESTS_UPDATES . "plugin-info/$slug.json", wp_json_encode(['status' => $status, 'body' => $body]));
+}
+
+/**
  * Installs and turns on the current release of a real plugin from WordPress.org, e.g.
  * install_wordpress_org_plugin('wordpress-seo', 'wp-seo.php') for Yoast SEO. Each zip is
  * downloaded once a day into ~/.cache/site-mcp-tests/wordpress-org/ and shared by every worktree.
