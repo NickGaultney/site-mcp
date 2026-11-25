@@ -99,3 +99,36 @@ test('a request to carry on that dies loading a crashing update part-way through
     assert_same(200, http('GET', '')['status']);
     assert_true(!file_exists(WPMU_PLUGIN_DIR . '/site-mcp-updates.php'), 'The loader is gone');
 });
+
+test('a theme update that crashes every request, whose worker died after installing it, is put back by the next wake-up', function () {
+    foreach (['fixture-dies', 'fixture-crash'] as $held) {
+        tool('updates_exclude', ['item' => $held]); // Held from the tests before; not part of this one.
+    }
+    $page = "<!doctype html><html><body><header>Shop</header><main><h1>Welcome</h1><p>Hand-dyed yarn.</p></main><footer>Thanks</footer></body></html>";
+    publish_theme('fixture-theme-dies', '1.0', ['index.php' => "<?php ?>$page"]);
+    install_theme('fixture-theme-dies', '1.0');
+    publish_theme('fixture-theme-dies', '2.0', ['index.php' => "<?php ?>$page", 'functions.php' => "<?php\nthrow new Error('Broken theme');\n"]);
+    theme_updates();
+    run_to_items();
+
+    touch(SITE_MCP_TESTS_UPDATES . 'die-mid-update');
+    carry_on();
+    unlink(SITE_MCP_TESTS_UPDATES . 'die-mid-update');
+    minutes_pass(16);
+    assert_same(500, http('GET', '')['status'], 'Version 2 crashes every page');
+    assert_same(500, http('POST', '?rest_route=/site-mcp/v1/tick', ['json' => ['key' => 'guess']])['status'], 'and a wake-up without the key');
+
+    $wake = hub_wake();
+    assert_same(true, $wake['woken'] ?? null, wp_json_encode($wake));
+    $run = wait_for_run();
+
+    $item = run_item($run, 'fixture-theme-dies');
+    assert_same('rolled_back', $item['status'], $item['message']);
+    wp_clean_themes_cache();
+    assert_same('1.0', wp_get_theme('fixture-theme-dies')->get('Version'));
+    wp_cache_flush();
+    assert_same('fixture-theme-dies', get_option('stylesheet'), 'Still the active theme');
+    $home = http('GET', '');
+    assert_same(200, $home['status']);
+    assert_contains('Hand-dyed yarn.', $home['body']);
+});
