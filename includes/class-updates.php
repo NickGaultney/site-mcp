@@ -713,7 +713,7 @@ class Site_MCP_Updates
             $undo['hub'] = true;
             $undo['why'] = "The site stopped answering while {$item['name']} was being updated, so the hub had it put back to " . self::was($item) . '.';
             unset($undo['retry']);
-            self::to_phase($item, 'undo');
+            self::to_undo($item);
         }
         $phase = $undo['phase'];
         try {
@@ -739,7 +739,7 @@ class Site_MCP_Updates
                 return ['rollback_failed', self::lead($item) . '. It was put back to ' . self::was($item) . ", but checking the site afterwards failed: $error " . self::restore_hint($run)];
             }
             $undo['why'] = $undo['why'] ?? "{$item['name']} failed: $error";
-            self::to_phase($item, 'undo');
+            self::to_undo($item);
             return null;
         }
     }
@@ -751,6 +751,19 @@ class Site_MCP_Updates
         $item['undo']['tries'] = 0;
         $item['undo']['done'] = 0;
         unset($item['undo']['check']);
+    }
+
+    /**
+     * Moves an item on to putting its files back. What its update changed in
+     * the database is noted first, however it came to be put back, unless
+     * it's only put back to be tried again.
+     */
+    private static function to_undo(array &$item)
+    {
+        if (empty($item['undo']['retry']) && isset($item['undo']['database'])) {
+            $item['undo']['database_changes'] = self::database_changes($item['undo']['database']);
+        }
+        self::to_phase($item, 'undo');
     }
 
     /** Counts a try at an item's piece, saved, so a request that dies part-way through it counts. Returns false once it has been cut off ATTEMPTS times. */
@@ -813,7 +826,7 @@ class Site_MCP_Updates
             } else {
                 $undo['retry'] = true;
             }
-            self::to_phase($item, 'undo');
+            self::to_undo($item);
             return null;
         }
         $undo['updates']++;
@@ -831,7 +844,7 @@ class Site_MCP_Updates
         $error = call_user_func(self::kinds()[$item['kind']]['apply'], $item);
         if ($error !== null) {
             $undo['why'] = "Couldn't update " . self::change($item) . ": $error";
-            self::to_phase($item, 'undo');
+            self::to_undo($item);
             return null;
         }
         self::to_phase($item, 'check');
@@ -875,8 +888,7 @@ class Site_MCP_Updates
                 return ['updated', 'Updated ' . self::change($item) . '. The layout check passes.'];
             }
             // It broke the site: put it back, and check again.
-            $undo['database_changes'] = self::database_changes($undo['database']);
-            self::to_phase($item, 'undo');
+            self::to_undo($item);
             return null;
         }
         $item['recheck'] = $found;
@@ -924,19 +936,23 @@ class Site_MCP_Updates
         $was = self::was($item);
         $upgraded = $item['kind'] === 'core' ? self::database_upgraded($item) : null;
         $database = $undo['database_changes'] ?? [];
+        $also = $upgraded ?? ($database ? ' The update may also have changed the database (' . implode('; ', $database) . ').' : '');
         if (isset($undo['why'])) {
             $why = $undo['why'];
             if ($item['recheck']) {
-                return ['rollback_failed', "$why It was put back to $was, but the site still fails the layout check, so it may still be broken.$upgraded " . self::restore_hint($run)];
+                return ['rollback_failed', "$why It was put back to $was, but the site still fails the layout check, so it may still be broken.$also " . self::restore_hint($run)];
             }
             if ($upgraded) {
                 return ['rolled_back_db', "$why Its files were put back to $was.$upgraded " . self::restore_hint($run)];
+            }
+            if ($database) {
+                return ['rolled_back_db', "$why It was put back to $was. The update may have changed the database (" . implode('; ', $database) . "), which putting the files back doesn't undo. " . self::restore_hint($run)];
             }
             return ['failed', "$why It was put back to $was."];
         }
         $broke = self::lead($item);
         if ($item['recheck']) {
-            return ['rollback_failed', "$broke. It was put back to $was, but the site still fails the layout check, so it may still be broken." . ($upgraded ?? ($database ? ' The update may also have changed the database (' . implode('; ', $database) . ').' : '')) . ' ' . self::restore_hint($run)];
+            return ['rollback_failed', "$broke. It was put back to $was, but the site still fails the layout check, so it may still be broken.$also " . self::restore_hint($run)];
         }
         if ($upgraded) {
             return ['rolled_back_db', "$broke, so its files were put back to $was.$upgraded " . self::restore_hint($run)];

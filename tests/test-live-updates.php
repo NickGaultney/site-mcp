@@ -107,3 +107,29 @@ test('a v2 that changes the database is flagged "database may have changed" when
     assert_contains($run['backup'], $item['message'], 'and points to the backup');
     assert_same('1.0', plugin_version('fixture-db/fixture-db.php'));
 });
+
+test('an update that fails after changing the database is put back and flagged "database may have changed" too', function () {
+    publish_plugin('fixture-db-error', '1.0');
+    install_plugin('fixture-db-error', '1.0');
+    publish_plugin('fixture-db-error', '2.0');
+    plugin_updates();
+    // Its new version migrates the database as it's installed, then the update fails.
+    add_filter('upgrader_post_install', $fails = function ($result, $extra) {
+        if (($extra['plugin'] ?? '') === 'fixture-db-error/fixture-db-error.php') {
+            update_option('fixture_db_error_version', '2');
+            return new WP_Error('fixture', 'The fixture refuses to finish installing.');
+        }
+        return $result;
+    }, 10, 2);
+
+    $run = live_run();
+    remove_filter('upgrader_post_install', $fails, 10);
+
+    $item = run_item($run, 'fixture-db-error/fixture-db-error.php');
+    assert_same('rolled_back_db', $item['status'], $item['message']);
+    assert_contains("Couldn't update Fixture Db Error from 1.0 to 2.0: The fixture refuses to finish installing.", $item['message']);
+    assert_contains('may have changed the database', $item['message']);
+    assert_contains('fixture_db_error_version', $item['message'], 'It names the new option');
+    assert_contains($run['backup'], $item['message']);
+    assert_same('1.0', plugin_version('fixture-db-error/fixture-db-error.php'));
+});
