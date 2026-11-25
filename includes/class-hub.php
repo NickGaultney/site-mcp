@@ -76,6 +76,12 @@ class Site_MCP_Hub
         update_option(self::OPTION, $state, false);
     }
 
+    /** The key the hub wakes this site with, or '' before it has one. */
+    public static function wake_key()
+    {
+        return (string) self::state()['wake_key'];
+    }
+
     /** This site's token for the hub ("<site id>.<key>"), or '' before it has registered. */
     public static function token()
     {
@@ -260,12 +266,18 @@ class Site_MCP_Hub
         $last = (int) get_option(self::TICKED, 0);
         $ran = time() - $last >= self::TICK_GAP;
         $events = 0;
+        Site_MCP_Update_Guard::reached();
         if ($ran) {
             update_option(self::TICKED, time(), false);
             ignore_user_abort(true);
-            $events = self::run_due_cron();
-            /** Site MCP's scheduled work that should carry on whenever the hub wakes the site. */
-            do_action('site_mcp_tick');
+            if (Site_MCP_Update_Guard::left_out() !== null) {
+                // An update that crashes the site was left out of this request, so only the run (to put it back) works in it: other scheduled work would run without it.
+                Site_MCP_Updates::work();
+            } else {
+                $events = self::run_due_cron();
+                /** Site MCP's scheduled work that should carry on whenever the hub wakes the site. */
+                do_action('site_mcp_tick');
+            }
         }
         /** Whether a run is in progress, so the hub wakes the site every minute until it's over. */
         $running = (bool) apply_filters('site_mcp_tick_running', false);

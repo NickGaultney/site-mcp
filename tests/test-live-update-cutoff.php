@@ -3,6 +3,13 @@
 
 load_everywhere(__DIR__ . '/fixtures/die-mid-update.php');
 
+/** How many times the site's worker has died part-way through an update. */
+function deaths()
+{
+    clearstatcache();
+    return is_file(SITE_MCP_TESTS_UPDATES . 'died') ? strlen(file_get_contents(SITE_MCP_TESTS_UPDATES . 'died')) : 0;
+}
+
 test('a worker that dies part-way through an item is taken over later, and the item is put back and given up on after three tries', function () {
     live_updates();
     publish_plugin('fixture-dies', '1.0', signup('dies_signup'));
@@ -17,21 +24,23 @@ test('a worker that dies part-way through an item is taken over later, and the i
     assert_same('pending', Site_MCP_Updates::run()['items'][0]['status']);
 
     for ($try = 1; $try <= 3; $try++) {
-        carry_on(); // The site's worker dies part-way through the update.
+        carry_on(); // The site's worker dies part-way through the update (after a later try has put the files back first).
+        wait_until(fn () => deaths() === $try, "Try $try was cut off");
         $item = Site_MCP_Updates::run()['items'][0];
-        assert_same(['started', $try], [$item['status'], $item['attempts']], "Try $try was cut off");
+        assert_same(['started', $try], [$item['status'], $item['undo']['updates']], "Try $try was cut off");
         assert_true(file_exists(ABSPATH . '.maintenance'), "Try $try died mid-update, with maintenance mode on");
         assert_same(503, http('GET', '')['status'], 'So visitors get the maintenance page for now');
 
         Site_MCP_Updates::work();
         carry_on();
-        assert_same($try, Site_MCP_Updates::run()['items'][0]['attempts'], 'Nothing takes the run over while the dead worker\'s lock is fresh');
+        assert_same($try, Site_MCP_Updates::run()['items'][0]['undo']['updates'], 'Nothing takes the run over while the dead worker\'s lock is fresh');
 
         minutes_pass(16);
     }
     assert_same(200, http('GET', '')['status'], 'WordPress ignores maintenance mode after ten minutes');
 
-    carry_on(); // Takes the stuck lock over, and gives up on the item.
+    carry_on(); // Takes the stuck lock over, puts the plugin back and gives up on it.
+    wait_for_run();
 
     wp_cache_flush();
     $run = tool('updates_status')['last_run'];

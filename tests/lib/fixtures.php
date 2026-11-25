@@ -417,3 +417,15 @@ function wait_for_run($seconds = 90)
     wp_cache_flush();
     return tool('updates_status')['last_run'];
 }
+
+/** Waits (up to $seconds) until $done() is true, as the site's own requests carry on; fails with $message if it never is. */
+function wait_until(callable $done, $message, $seconds = 60)
+{
+    $until = microtime(true) + $seconds;
+    while (!$done()) {
+        if (microtime(true) > $until) {
+            fail("Timed out: $message");
+        }
+        usleep(200000);
+    }
+}

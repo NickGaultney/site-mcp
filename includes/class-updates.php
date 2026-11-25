@@ -100,6 +100,7 @@ class Site_MCP_Updates
     {
         wp_unschedule_hook(self::NIGHTLY);
         wp_unschedule_hook(self::WORK);
+        Site_MCP_Update_Guard::disarm();
     }
 
     /** The run's request to itself to carry on, authorised by the running run's key. */
@@ -112,6 +113,7 @@ class Site_MCP_Updates
                 return $run && $run['status'] === 'running' && hash_equals($run['key'], (string) $request->get_param('key'));
             },
             'callback'            => function () {
+                Site_MCP_Update_Guard::reached();
                 ignore_user_abort(true);
                 self::work();
                 return new WP_REST_Response(null, 204);
@@ -425,10 +427,17 @@ class Site_MCP_Updates
                 wp_schedule_single_event(time() + self::BACKSTOP, self::WORK);
             }
             $until = microtime(true) + (float) apply_filters('site_mcp_updates_chunk_seconds', self::CHUNK_SECONDS);
-            do {
+            Site_MCP_Update_Guard::sync(self::dirty_item($run));
+            // A request the item was left out of only puts that item's files back (or finishes checking it); the rest needs it loaded.
+            $left = Site_MCP_Update_Guard::left_out();
+            while ($left === null || self::dirty_item($run) === $left) {
                 self::advance($run);
                 self::lock(true);
-            } while ($run['status'] === 'running' && microtime(true) < $until);
+                Site_MCP_Update_Guard::sync(self::dirty_item($run));
+                if ($run['status'] !== 'running' || microtime(true) >= $until) {
+                    break;
+                }
+            }
         } finally {
             self::unlock();
         }
@@ -494,6 +503,17 @@ class Site_MCP_Updates
         $run['status'] = empty($run['failed']) ? 'done' : 'failed';
         $run['finished'] = microtime(true);
         self::save($run);
+    }
+
+    /** The item whose files may not be the old ones (its update has started and they aren't back yet), or null. */
+    private static function dirty_item(array $run)
+    {
+        foreach ($run['items'] ?? [] as $item) {
+            if ($item['status'] === 'started' && !empty($item['undo']['dirty'])) {
+                return $item['item'];
+            }
+        }
+        return null;
     }
 
     /** Asks the site to carry on with the run now, without waiting for the answer. WP-Cron is the backstop. */
@@ -688,6 +708,13 @@ class Site_MCP_Updates
             $item['undo'] = ['phase' => 'copy', 'tries' => 0, 'done' => 0, 'updates' => 0, 'dirty' => false, 'copy' => self::undo_dir($run) . '/' . md5("{$item['kind']}/{$item['item']}"), 'paths' => self::undo_paths($item)] + self::switched_on($item);
         }
         $undo = &$item['undo'];
+        if ($undo['dirty'] && !isset($undo['hub']) && Site_MCP_Update_Guard::restored()) {
+            // The site stopped answering, and the hub had recover.php put the files back: don't try it again tonight.
+            $undo['hub'] = true;
+            $undo['why'] = "The site stopped answering while {$item['name']} was being updated, so the hub had it put back to " . self::was($item) . '.';
+            unset($undo['retry']);
+            self::to_phase($item, 'undo');
+        }
         $phase = $undo['phase'];
         try {
             switch ($phase) {
@@ -779,6 +806,8 @@ class Site_MCP_Updates
     {
         $undo = &$item['undo'];
         if ($undo['dirty']) {
+            // A request died part-way through the update. The maintenance mode it left on would block visitors for ten minutes.
+            self::end_maintenance();
             if ($undo['updates'] >= self::ATTEMPTS) {
                 $undo['why'] = self::gave_up($item);
             } else {
@@ -790,6 +819,10 @@ class Site_MCP_Updates
         $undo['updates']++;
         $undo['dirty'] = true;
         self::save($run);
+        $warning = Site_MCP_Update_Guard::arm($run, $item);
+        if ($warning !== null) {
+            self::log($run, ['item' => $item['item']], 'error', $warning);
+        }
         if ($item['kind'] === 'core' && $undo['updates'] > 1) {
             self::upgrader_includes();
             WP_Upgrader::release_lock('core_updater'); // Left by the request that died part-way through the update, which would refuse to start again for 15 minutes.
