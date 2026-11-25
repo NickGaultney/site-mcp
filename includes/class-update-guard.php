@@ -156,7 +156,7 @@ class Site_MCP_Update_Guard
         if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
             return;
         }
-        $route = rtrim((string) (isset($_GET['rest_route']) ? $_GET['rest_route'] : parse_url((string) ($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH)), '/');
+        $route = rtrim((string) (is_string($_GET['rest_route'] ?? null) ? $_GET['rest_route'] : parse_url((string) ($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH)), '/');
         $continue = str_ends_with($route, '/site-mcp/v1/updates/continue');
         if (!$continue && !str_ends_with($route, '/site-mcp/v1/tick')) {
             return;

@@ -818,8 +818,9 @@ class Site_MCP_Updates
         }
         $undo['updates']++;
         $undo['dirty'] = true;
-        self::save($run);
+        // The crash safety first: if the request dies before the run is saved, the next one finds nothing dirty and removes it.
         $warning = Site_MCP_Update_Guard::arm($run, $item);
+        self::save($run);
         if ($warning !== null) {
             self::log($run, ['item' => $item['item']], 'error', $warning);
         }
