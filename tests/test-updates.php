@@ -198,6 +198,24 @@ test('a run woken more than six hours late waits for the next night', function (
     assert_true(wp_next_scheduled('site_mcp_updates_nightly', [Site_MCP_Updates::next_start()]) > time(), 'The next night is scheduled');
 });
 
+test("a run woken more than six hours late still runs when none has started for a day, so a site nobody visits at night isn't skipped forever", function () {
+    $run = Site_MCP_Updates::run();
+    $before = $run['id'];
+    $run['started'] -= DAY_IN_SECONDS + HOUR_IN_SECONDS;
+    update_option(Site_MCP_Updates::RUN, $run, false);
+    hold_continues();
+    do_action('site_mcp_updates_nightly', time() - 7 * HOUR_IN_SECONDS);
+    for ($i = 0; $i < 40 && Site_MCP_Updates::run()['status'] === 'running'; $i++) {
+        Site_MCP_Updates::work();
+    }
+    release_continues();
+    $run = Site_MCP_Updates::run();
+    assert_true($run['id'] !== $before, 'A run started');
+    assert_same('done', $run['status']);
+    assert_contains("wasn't woken until", implode("\n", array_column(run_log(), 'message')));
+    assert_contains('no run has started for a day, so it runs now', implode("\n", array_column(run_log(), 'message')));
+});
+
 test('nightly backups never push out other backups', function () {
     $made = tool('site_backup', ['note' => 'Before a big change']);
     $other = array_values(array_filter(tool('backups_list')['backups'], fn ($b) => $b['reason'] === 'Before a big change'));

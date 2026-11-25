@@ -72,7 +72,7 @@ class Site_MCP_Updates
     const LOCK_SECONDS = 15 * MINUTE_IN_SECONDS;
     /** A step or item cut off this many times is given up on, so a run can't loop forever. */
     const ATTEMPTS = 3;
-    /** A nightly run woken later than this after its start time waits for the next night instead of running in the day. */
+    /** A nightly run woken later than this after its start time waits for the next night instead of running in the day (unless no run has started for a day). */
     const LATE = 6 * HOUR_IN_SECONDS;
     /** Who the activity log says made the run's entries (there's no signed-in user). */
     const FROM = 'Nightly update run';
@@ -335,8 +335,13 @@ class Site_MCP_Updates
             return;
         }
         if ($due && time() - (int) $due > self::LATE) {
-            Site_MCP_Log::add('updates_run', ['from' => self::FROM], 'error', 'Tonight\'s update run was due at ' . wp_date('H:i', (int) $due) . ", but the site wasn't woken until " . wp_date('H:i') . ', so it waits for the next night rather than run in the day.');
-            return;
+            $late = 'Tonight\'s update run was due at ' . wp_date('H:i', (int) $due) . ", but the site wasn't woken until " . wp_date('H:i');
+            if ($run && time() - (int) $run['started'] < DAY_IN_SECONDS) {
+                Site_MCP_Log::add('updates_run', ['from' => self::FROM], 'error', "$late, so it waits for the next night rather than run in the day.");
+                return;
+            }
+            // A site nobody visits at night (and that the hub doesn't wake) would otherwise never run.
+            Site_MCP_Log::add('updates_run', ['from' => self::FROM], 'error', "$late. But no run has started for a day, so it runs now.");
         }
         self::start('schedule');
     }
