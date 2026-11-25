@@ -78,16 +78,24 @@ class Site_MCP_Updates
         add_action(self::WORK, [__CLASS__, 'work']);
         // The hub's wake-ups carry a running run on, and come every minute while it's going.
         add_action('site_mcp_tick', [__CLASS__, 'work']);
-        add_filter('site_mcp_tick_running', fn ($running) => $running || (self::run()['status'] ?? '') === 'running');
+        add_filter('site_mcp_tick_running', function ($running) {
+            return $running || (self::run()['status'] ?? '') === 'running';
+        });
         add_action('rest_api_init', [__CLASS__, 'routes']);
         // While the run makes the updates, WordPress's own auto-updates would make them unchecked.
         foreach (array_keys(Site_MCP_Update_Kinds::kinds()) as $type) {
-            add_filter("auto_update_$type", fn ($update, $item = null) => self::makes_updates() && self::manages($type, $item) ? false : $update, PHP_INT_MAX, 2);
+            add_filter("auto_update_$type", function ($update, $item = null) use ($type) {
+                return self::makes_updates() && self::manages($type, $item) ? false : $update;
+            }, PHP_INT_MAX, 2);
         }
         // wp-admin installs translations straight after a plugin, theme or core update; the run does them as items of their own.
-        add_filter('async_update_translation', fn ($update) => self::makes_updates() ? false : $update, PHP_INT_MAX);
+        add_filter('async_update_translation', function ($update) {
+            return self::makes_updates() ? false : $update;
+        }, PHP_INT_MAX);
         // "WordPress X is out, please update": the run updates it.
-        add_filter('send_core_update_notification_email', fn ($notify) => self::makes_updates() ? false : $notify, PHP_INT_MAX);
+        add_filter('send_core_update_notification_email', function ($notify) {
+            return self::makes_updates() ? false : $notify;
+        }, PHP_INT_MAX);
         self::schedule();
     }
 
@@ -209,7 +217,9 @@ class Site_MCP_Updates
         $item = trim((string) $item);
         $list = self::excluded();
         if (!$exclude) {
-            $id = isset($list[$item]) ? $item : array_key_first(array_filter($list, fn ($entry) => dirname($entry['item']) === $item && (!$kind || $entry['kind'] === $kind)));
+            $id = isset($list[$item]) ? $item : array_key_first(array_filter($list, function ($entry) use ($item, $kind) {
+                return dirname($entry['item']) === $item && (!$kind || $entry['kind'] === $kind);
+            }));
             if ($id === null) {
                 throw new Site_MCP_Error("$item isn't excluded." . ($list ? ' Excluded: ' . implode(', ', array_keys($list)) . '.' : ' Nothing is.'));
             }
@@ -553,7 +563,9 @@ class Site_MCP_Updates
         $offered = [];
         foreach (Site_MCP_Update_Kinds::kinds() as $kind => $def) {
             $found = call_user_func($def['collect']);
-            usort($found, fn ($a, $b) => strcasecmp($a['name'], $b['name']));
+            usort($found, function ($a, $b) {
+                return strcasecmp($a['name'], $b['name']);
+            });
             foreach ($found as $item) {
                 $item = ['kind' => $kind] + $item;
                 $offered[$item['item']] = $item['to'];
@@ -634,7 +646,9 @@ class Site_MCP_Updates
             }
             $item = &$run['items'][$i];
             $item['started'] = $item['started'] ?? microtime(true);
-            $broken = $run['dry_run'] ? null : array_values(array_filter($run['items'], fn ($other) => $other['status'] === 'rollback_failed'))[0] ?? null;
+            $broken = $run['dry_run'] ? null : array_values(array_filter($run['items'], function ($other) {
+                return $other['status'] === 'rollback_failed';
+            }))[0] ?? null;
             if ($broken) {
                 // Every check would fail from here on, and each update would be wrongly undone.
                 [$status, $message] = ['not_tried', "Not updated: the site still failed the layout check after {$broken['name']} was put back, so the run stopped updating."];
@@ -1039,8 +1053,12 @@ class Site_MCP_Updates
 
     private static function step_report(array &$run)
     {
-        $count = count(array_filter($run['items'], fn ($item) => $item['status'] === 'would_update'));
-        $flagged = count(array_filter($run['items'], fn ($item) => !empty($item['check'])));
+        $count = count(array_filter($run['items'], function ($item) {
+            return $item['status'] === 'would_update';
+        }));
+        $flagged = count(array_filter($run['items'], function ($item) {
+            return !empty($item['check']);
+        }));
         $seconds = round(microtime(true) - $run['started']);
         if (!empty($run['failed'])) {
             $message = $run['failed'];
@@ -1076,8 +1094,14 @@ class Site_MCP_Updates
      */
     private static function report(array $run)
     {
-        $time = fn ($t) => isset($t) ? gmdate('Y-m-d\TH:i:s\Z', (int) $t) : null;
-        $pick = fn (array $list, array $keys) => array_map(fn ($item) => array_intersect_key($item, array_flip($keys)), $list);
+        $time = function ($t) {
+            return isset($t) ? gmdate('Y-m-d\TH:i:s\Z', (int) $t) : null;
+        };
+        $pick = function (array $list, array $keys) {
+            return array_map(function ($item) use ($keys) {
+                return array_intersect_key($item, array_flip($keys));
+            }, $list);
+        };
         return [
             'versions' => Site_MCP_Hub::versions(),
             // Where the hub asks for the item being updated to be put back, if the site stops answering during the run.
@@ -1091,8 +1115,12 @@ class Site_MCP_Updates
                 'finished' => $time($run['finished'] ?? null),
                 'message'  => $run['message'] ?? null,
                 'failed'   => $run['failed'] ?? null,
-            ], fn ($v) => $v !== null) + [
-                'items'   => array_map(fn ($item) => array_intersect_key($item, array_flip(['kind', 'item', 'name', 'from', 'to', 'status', 'message'])) + (empty($item['check']) ? [] : ['check' => $pick($item['check'], ['page', 'signal', 'message'])]), $run['items']),
+            ], function ($v) {
+                return $v !== null;
+            }) + [
+                'items'   => array_map(function ($item) use ($pick) {
+                    return array_intersect_key($item, array_flip(['kind', 'item', 'name', 'from', 'to', 'status', 'message'])) + (empty($item['check']) ? [] : ['check' => $pick($item['check'], ['page', 'signal', 'message'])]);
+                }, $run['items']),
                 'skipped' => $pick($run['skipped'], ['kind', 'item', 'name', 'from', 'to', 'reason']),
             ],
             'held'     => Site_MCP_Update_Holds::held_report(),
@@ -1206,9 +1234,13 @@ class Site_MCP_Updates
                 'timezone'       => wp_timezone_string(),
                 'next_run'       => self::scheduled() ? wp_date('Y-m-d H:i', self::scheduled()) : null,
             ],
-            'excluded' => array_map(fn ($entry) => ['since' => wp_date('Y-m-d H:i', $entry['since'])] + $entry, array_values(self::excluded())),
+            'excluded' => array_map(function ($entry) {
+                return ['since' => wp_date('Y-m-d H:i', $entry['since'])] + $entry;
+            }, array_values(self::excluded())),
             'last_run' => self::describe(self::run()),
-            'held'     => array_map(fn ($hold) => ['since' => wp_date('Y-m-d H:i', $hold['since']), 'last_tried' => wp_date('Y-m-d H:i', $hold['last'])] + array_diff_key($hold, ['last' => 0]), array_values(Site_MCP_Update_Holds::holds())),
+            'held'     => array_map(function ($hold) {
+                return ['since' => wp_date('Y-m-d H:i', $hold['since']), 'last_tried' => wp_date('Y-m-d H:i', $hold['last'])] + array_diff_key($hold, ['last' => 0]);
+            }, array_values(Site_MCP_Update_Holds::holds())),
         ];
     }
 

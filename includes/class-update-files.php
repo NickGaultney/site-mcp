@@ -24,7 +24,9 @@ class Site_MCP_Update_Files
     public static function undo_paths(array $item)
     {
         $paths = call_user_func(Site_MCP_Update_Kinds::kinds()[$item['kind']]['paths'], $item['item']);
-        return array_map(fn ($path) => [untrailingslashit(wp_normalize_path($path[0])), $path[1], file_exists($path[0])], $paths);
+        return array_map(function ($path) {
+            return [untrailingslashit(wp_normalize_path($path[0])), $path[1], file_exists($path[0])];
+        }, $paths);
     }
 
     /** What an item's update may switch off, to switch it on again when it's put back. */
@@ -81,7 +83,9 @@ class Site_MCP_Update_Files
     /** The names of a folder's subfolders. */
     private static function subfolders($dir)
     {
-        return array_values(array_filter(scandir($dir) ?: [], fn ($name) => $name !== '.' && $name !== '..' && is_dir("$dir/$name")));
+        return array_values(array_filter(scandir($dir) ?: [], function ($name) use ($dir) {
+            return $name !== '.' && $name !== '..' && is_dir("$dir/$name");
+        }));
     }
 
     /**

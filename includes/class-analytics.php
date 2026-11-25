@@ -430,7 +430,11 @@ class Site_MCP_Analytics
         }
         arsort($assistants);
         arsort($pages);
-        $list = fn ($counts) => array_map(fn ($name, $visitors) => ['name' => (string) $name, 'visitors' => $visitors], array_keys($counts), array_values($counts));
+        $list = function ($counts) {
+            return array_map(function ($name, $visitors) {
+                return ['name' => (string) $name, 'visitors' => $visitors];
+            }, array_keys($counts), array_values($counts));
+        };
         return [
             'range'      => $range,
             'from'       => $from,

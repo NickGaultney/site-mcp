@@ -19,7 +19,9 @@ add_action('site_mcp_register_tools', function () {
             return [
                 'message'  => $changes ? 'Updated /llms.txt.' : 'Nothing changed.',
                 'url'      => Site_MCP_Llms::url(),
-                'pages'    => array_map(fn ($page) => $page->ID, Site_MCP_Llms::pages()),
+                'pages'    => array_map(function ($page) {
+                    return $page->ID;
+                }, Site_MCP_Llms::pages()),
                 'automatic_pages' => !is_array(Site_MCP_Llms::settings()['pages']),
                 'llms_txt' => Site_MCP_Llms::text(),
             ];

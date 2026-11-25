@@ -22,7 +22,9 @@ class Site_MCP_Security_Plugins
     public static function plugins()
     {
         require_once ABSPATH . 'wp-admin/includes/plugin.php';
-        return array_filter(get_plugins(), fn ($file) => !Site_MCP_Updates::is_site_mcp($file) && dirname($file) !== dirname(Site_MCP_Features::BASENAME), ARRAY_FILTER_USE_KEY);
+        return array_filter(get_plugins(), function ($file) {
+            return !Site_MCP_Updates::is_site_mcp($file) && dirname($file) !== dirname(Site_MCP_Features::BASENAME);
+        }, ARRAY_FILTER_USE_KEY);
     }
 
     /** A plugin's slug: its folder, or a single-file plugin's file name. */
@@ -66,7 +68,9 @@ class Site_MCP_Security_Plugins
             return null;
         }
         $file = wp_normalize_path((string) $ref->getFileName());
-        $in = fn ($dir) => str_starts_with($file, trailingslashit(wp_normalize_path($dir)));
+        $in = function ($dir) use ($file) {
+            return str_starts_with($file, trailingslashit(wp_normalize_path($dir)));
+        };
         if ($file === '' || $in(ABSPATH . WPINC) || $in(ABSPATH . 'wp-admin') || $in(dirname(SITE_MCP_FILE))) {
             return null;
         }
@@ -201,7 +205,9 @@ class Site_MCP_Security_Plugins
     public static function outside_updates()
     {
         $list = get_option(self::OUTSIDE, []);
-        return array_values(array_filter(is_array($list) ? $list : [], fn ($u) => $u['time'] > time() - self::OUTSIDE_DAYS * DAY_IN_SECONDS));
+        return array_values(array_filter(is_array($list) ? $list : [], function ($u) {
+            return $u['time'] > time() - self::OUTSIDE_DAYS * DAY_IN_SECONDS;
+        }));
     }
 
     /** "Fixture Old, Fixture New and 3 more". */
@@ -220,7 +226,9 @@ add_action('site_mcp_register_audits', function () {
         'severity' => 'warning',
         'title'    => 'Inactive plugins',
         'run'      => function () {
-            $inactive = array_filter(Site_MCP_Security_Plugins::plugins(), fn ($file) => !is_plugin_active($file), ARRAY_FILTER_USE_KEY);
+            $inactive = array_filter(Site_MCP_Security_Plugins::plugins(), function ($file) {
+                return !is_plugin_active($file);
+            }, ARRAY_FILTER_USE_KEY);
             if (!$inactive) {
                 return null;
             }
@@ -228,7 +236,9 @@ add_action('site_mcp_register_audits', function () {
             return [
                 'title'       => $n === 1 ? 'A plugin is installed but not active' : "$n plugins are installed but not active",
                 'explanation' => 'Inactive plugins do nothing for the site, but their files are still on the server, and a security flaw in one can still be used to break in. They are also easy to forget when updating. Delete the ones you don\'t need (Plugins → Inactive → Delete), and keep only those you\'ll switch back on soon.',
-                'items'       => array_values(array_map(fn ($p) => ['label' => $p['Name'], 'url' => admin_url('plugins.php?plugin_status=inactive')], $inactive)),
+                'items'       => array_values(array_map(function ($p) {
+                    return ['label' => $p['Name'], 'url' => admin_url('plugins.php?plugin_status=inactive')];
+                }, $inactive)),
             ];
         },
     ]);
@@ -301,7 +311,9 @@ add_action('site_mcp_register_audits', function () {
             return [
                 'title'       => count($stuck) === 1 ? "{$stuck[0]['name']} can't download its update" : count($stuck) . ' plugins and themes can\'t download their updates',
                 'explanation' => 'A newer version is out, but no download is offered, so neither the nightly updates nor wp-admin can install it, and it falls further behind, missing security fixes. For a premium plugin or theme this almost always means its licence has lapsed or its licence key isn\'t entered: renew it, or enter the key in its settings.',
-                'items'       => array_map(fn ($s) => ['label' => $s['label'], 'url' => $s['url']], $stuck),
+                'items'       => array_map(function ($s) {
+                    return ['label' => $s['label'], 'url' => $s['url']];
+                }, $stuck),
             ];
         },
     ]);
@@ -333,7 +345,9 @@ add_action('site_mcp_register_audits', function () {
         'severity' => 'warning',
         'title'    => 'Updates only by the nightly run',
         // Only while the run makes the updates: with it off, or in a dry run, WordPress's own updates are meant to carry on.
-        'applies'  => fn () => Site_MCP_Updates::makes_updates(),
+        'applies'  => function () {
+            return Site_MCP_Updates::makes_updates();
+        },
         'run'      => function () {
             $findings = [];
             $auto = Site_MCP_Security_Plugins::auto_updates();
@@ -342,7 +356,9 @@ add_action('site_mcp_register_audits', function () {
                     'id'          => 'outside_auto_updates',
                     'title'       => 'Something besides the nightly updates updates plugins or themes',
                     'explanation' => 'WordPress\'s own background updates are still turned on for these, so they can update at any time, without the backup, layout check and automatic rollback of Site MCP\'s nightly updates, and an update that breaks a page stays broken. Site MCP turns WordPress\'s own updates off while its nightly updates run, but the code named here turns them back on: switch off its automatic-update setting (or ask the host, for a must-use plugin), and leave updates to the nightly run.',
-                    'items'       => array_map(fn ($source, $names) => $source . ': ' . Site_MCP_Security_Plugins::names($names), array_keys($auto), $auto),
+                    'items'       => array_map(function ($source, $names) {
+                        return $source . ': ' . Site_MCP_Security_Plugins::names($names);
+                    }, array_keys($auto), $auto),
                 ];
             }
             $done = Site_MCP_Security_Plugins::outside_updates();
@@ -351,7 +367,9 @@ add_action('site_mcp_register_audits', function () {
                     'id'          => 'outside_updates',
                     'title'       => count($done) === 1 ? 'A plugin or theme was updated outside the nightly updates' : count($done) . ' updates were made outside the nightly updates',
                     'explanation' => 'These were updated with nobody signed in and not by Site MCP\'s nightly run: by WP-CLI (usually the host\'s own automatic updates), or by WP-Cron (WordPress\'s background updates or another plugin). Those updates skip the nightly run\'s backup, layout check and rollback. Ask your host to turn off their automatic plugin and theme updates for this site, since Site MCP looks after them.',
-                    'items'       => array_map(fn ($u) => "{$u['name']} {$u['version']} on " . wp_date('Y-m-d', $u['time']) . ", by {$u['how']}", $done),
+                    'items'       => array_map(function ($u) {
+                        return "{$u['name']} {$u['version']} on " . wp_date('Y-m-d', $u['time']) . ", by {$u['how']}";
+                    }, $done),
                 ];
             }
             return $findings;

@@ -105,7 +105,9 @@ add_action('site_mcp_register_audits', function () {
                 return null;
             }
             $branch = implode('.', array_slice(explode('.', $version), 0, 2));
-            $supported = array_keys(array_filter(Site_MCP_Security_Server::PHP_END_OF_LIFE, fn ($date) => strtotime("$date 23:59:59 UTC") > time()));
+            $supported = array_keys(array_filter(Site_MCP_Security_Server::PHP_END_OF_LIFE, function ($date) {
+                return strtotime("$date 23:59:59 UTC") > time();
+            }));
             return [
                 'id'          => 'php_end_of_life',
                 'title'       => "PHP $branch no longer gets security fixes",

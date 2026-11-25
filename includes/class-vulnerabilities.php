@@ -46,7 +46,9 @@ class Site_MCP_Vulnerabilities
                 'name' => $theme->get('Name') ?: $slug, 'active' => in_array($slug, [$stylesheet, $template], true), 'url' => admin_url('themes.php'),
             ];
         }
-        return array_values(array_filter($items, fn ($item) => $item['version'] !== ''));
+        return array_values(array_filter($items, function ($item) {
+            return $item['version'] !== '';
+        }));
     }
 
     /**
@@ -61,7 +63,9 @@ class Site_MCP_Vulnerabilities
         }
         Site_MCP_Health::$exempt = true; // A request to the hub; it can take a few seconds.
         $installed = self::installed();
-        $body = ['items' => array_map(fn ($item) => array_intersect_key($item, array_flip(['type', 'slug', 'version'])), $installed)];
+        $body = ['items' => array_map(function ($item) {
+            return array_intersect_key($item, array_flip(['type', 'slug', 'version']));
+        }, $installed)];
         try {
             [$code, $data] = Site_MCP_Hub::request('POST', '/v1/status/vulnerabilities', $body);
             if ($code === 401) {
@@ -114,8 +118,12 @@ class Site_MCP_Vulnerabilities
         $findings = [];
         foreach (self::lookup() as $item) {
             $vulns = $item['vulnerabilities'];
-            usort($vulns, fn ($a, $b) => ($b['cvss_score'] ?? 0) <=> ($a['cvss_score'] ?? 0));
-            $serious = array_filter($vulns, fn ($v) => empty($v['informational']));
+            usort($vulns, function ($a, $b) {
+                return ($b['cvss_score'] ?? 0) <=> ($a['cvss_score'] ?? 0);
+            });
+            $serious = array_filter($vulns, function ($v) {
+                return empty($v['informational']);
+            });
             $count = count($vulns);
             $label = "{$item['name']} {$item['version']}";
             $findings[] = [
@@ -123,7 +131,9 @@ class Site_MCP_Vulnerabilities
                 'severity'    => $serious ? 'critical' : 'info',
                 'title'       => $count === 1 ? "$label has a known vulnerability" : "$label has $count known vulnerabilities",
                 'explanation' => self::explanation($item, $vulns, (bool) $serious),
-                'items'       => array_map(fn ($v) => ['label' => self::describe($v), 'url' => (string) ($v['link'] ?? '')], $vulns),
+                'items'       => array_map(function ($v) {
+                    return ['label' => self::describe($v), 'url' => (string) ($v['link'] ?? '')];
+                }, $vulns),
             ];
         }
         return $findings;
@@ -145,7 +155,9 @@ class Site_MCP_Vulnerabilities
         $text = $serious
             ? "Wordfence Intelligence lists a security hole in $what that attackers can use to break into the site or harm its visitors. Attackers look for sites running known-vulnerable versions automatically, so this is worth fixing today. "
             : "Wordfence Intelligence lists a minor issue in $what (marked informational, so it isn't an immediate risk). ";
-        $fixes = array_filter(array_map(fn ($v) => (string) ($v['fixed_in'] ?? ''), $vulns));
+        $fixes = array_filter(array_map(function ($v) {
+            return (string) ($v['fixed_in'] ?? '');
+        }, $vulns));
         $unfixed = count($fixes) < count($vulns);
         if ($fixes) {
             usort($fixes, 'version_compare');

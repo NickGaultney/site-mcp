@@ -70,7 +70,9 @@ class Site_MCP_Update_Holds
     {
         $item = trim((string) $item);
         $holds = self::holds();
-        $id = isset($holds[$item]) ? $item : array_key_first(array_filter($holds, fn ($hold) => $hold['kind'] === 'plugin' && dirname($hold['item']) === $item));
+        $id = isset($holds[$item]) ? $item : array_key_first(array_filter($holds, function ($hold) use ($item) {
+            return $hold['kind'] === 'plugin' && dirname($hold['item']) === $item;
+        }));
         if ($id === null) {
             throw new Site_MCP_Error("$item isn't held." . ($holds ? ' Held: ' . implode(', ', array_keys($holds)) . '.' : ' Nothing is.'));
         }

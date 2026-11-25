@@ -14,7 +14,9 @@ add_action('site_mcp_register_audits', function () {
         'section' => 'security',
         'title'   => 'Turn off the code editors',
         'done'    => 'The code editors in wp-admin are turned off',
-        'applied' => fn () => Site_MCP_Hardening::on('disable_file_editing'),
+        'applied' => function () {
+            return Site_MCP_Hardening::on('disable_file_editing');
+        },
         'apply'   => function () {
             return Site_MCP_Hardening::set('disable_file_editing', true)
                 ? 'Turned off the theme and plugin code editors in wp-admin. Site MCP\'s theme and feature tools still work.'
@@ -68,7 +70,9 @@ add_action('site_mcp_register_audits', function () {
         'section' => 'security',
         'title'   => 'Hide usernames from visitors',
         'done'    => 'Usernames are hidden from visitors',
-        'applied' => fn () => Site_MCP_Hardening::on('block_user_enumeration'),
+        'applied' => function () {
+            return Site_MCP_Hardening::on('block_user_enumeration');
+        },
         'apply'   => function () {
             return Site_MCP_Hardening::set('block_user_enumeration', true)
                 ? 'Usernames are now hidden from logged-out visitors: ?author= links show "page not found", and the REST API\'s user list and the users sitemap are off for them.'
@@ -114,7 +118,9 @@ add_action('site_mcp_register_audits', function () {
         'section' => 'security',
         'title'   => 'Turn off XML-RPC',
         'done'    => 'XML-RPC is turned off',
-        'applied' => fn () => Site_MCP_Hardening::on('disable_xmlrpc'),
+        'applied' => function () {
+            return Site_MCP_Hardening::on('disable_xmlrpc');
+        },
         'apply'   => function () {
             if (defined('JETPACK__VERSION')) {
                 throw new Site_MCP_Error('Jetpack is active and needs XML-RPC to talk to WordPress.com, so it was left on.');
@@ -139,7 +145,9 @@ add_action('site_mcp_register_audits', function () {
                 return null;
             }
             $response = Site_MCP_Hardening::fetch(home_url('/'), ['redirection' => 3]);
-            $missing = array_keys(array_filter(Site_MCP_Hardening::security_headers(), fn ($value, $name) => wp_remote_retrieve_header($response, $name) === '', ARRAY_FILTER_USE_BOTH));
+            $missing = array_keys(array_filter(Site_MCP_Hardening::security_headers(), function ($value, $name) use ($response) {
+                return wp_remote_retrieve_header($response, $name) === '';
+            }, ARRAY_FILTER_USE_BOTH));
             if (!$missing) {
                 return null;
             }
@@ -152,7 +160,9 @@ add_action('site_mcp_register_audits', function () {
             return [
                 'title'       => count($missing) === 1 ? 'A security header is missing' : count($missing) . ' security headers are missing',
                 'explanation' => 'Security headers are short instructions sent with every page that tell browsers to turn on protections they leave off by default. The home page is sent without '
-                    . implode('; ', array_map(fn ($name) => "$name, which {$why[$name]}", $missing))
+                    . implode('; ', array_map(function ($name) use ($why) {
+                        return "$name, which {$why[$name]}";
+                    }, $missing))
                     . '. Adding them is safe for almost every site; the one thing to know is that the site\'s pages can then no longer be shown inside another website\'s frame.',
                 'items'       => $missing,
                 'fix'         => 'security_headers',
@@ -164,7 +174,9 @@ add_action('site_mcp_register_audits', function () {
         'section' => 'security',
         'title'   => 'Add the security headers',
         'done'    => 'Security headers are added to every page',
-        'applied' => fn () => Site_MCP_Hardening::on('security_headers'),
+        'applied' => function () {
+            return Site_MCP_Hardening::on('security_headers');
+        },
         'apply'   => function () {
             return Site_MCP_Hardening::set('security_headers', true)
                 ? 'Added the security headers (' . implode(', ', array_keys(Site_MCP_Hardening::security_headers())) . ') to the site\'s pages, wp-admin and the sign-in page.'

@@ -49,7 +49,9 @@ class Site_MCP_Seo_Crawl
                 wp_schedule_event(time() + HOUR_IN_SECONDS, 'hourly', self::HOOK);
             }
         });
-        register_deactivation_hook(SITE_MCP_FILE, fn () => wp_unschedule_hook(self::HOOK));
+        register_deactivation_hook(SITE_MCP_FILE, function () {
+            return wp_unschedule_hook(self::HOOK);
+        });
     }
 
     public static function limits()
@@ -470,8 +472,12 @@ class Site_MCP_Seo_Not_Found
             return null;
         }
         $types = array_values(array_diff(get_post_types(['public' => true]), ['attachment']));
-        $like = implode(' OR ', array_map(fn ($w) => $wpdb->prepare('post_name LIKE %s', '%' . $wpdb->esc_like($w) . '%'), $words));
-        $in = implode(', ', array_map(fn ($type) => $wpdb->prepare('%s', $type), $types));
+        $like = implode(' OR ', array_map(function ($w) use ($wpdb) {
+            return $wpdb->prepare('post_name LIKE %s', '%' . $wpdb->esc_like($w) . '%');
+        }, $words));
+        $in = implode(', ', array_map(function ($type) use ($wpdb) {
+            return $wpdb->prepare('%s', $type);
+        }, $types));
         $best = null;
         $score = self::MATCH;
         foreach ($wpdb->get_results("SELECT ID, post_name FROM $wpdb->posts WHERE post_status = 'publish' AND post_type IN ($in) AND ($like) LIMIT 200") as $row) {
@@ -486,7 +492,9 @@ class Site_MCP_Seo_Not_Found
 
     private static function words($slug)
     {
-        return array_values(array_unique(array_filter(explode('-', $slug), fn ($w) => strlen($w) >= 3 || ctype_digit($w))));
+        return array_values(array_unique(array_filter(explode('-', $slug), function ($w) {
+            return strlen($w) >= 3 || ctype_digit($w);
+        })));
     }
 }
 
@@ -565,7 +573,9 @@ add_action('site_mcp_register_audits', function () {
         'section'  => 'seo',
         'severity' => 'warning',
         'title'    => 'Visitors find the pages they look for',
-        'applies'  => fn () => Site_MCP_Analytics::enabled(),
+        'applies'  => function () {
+            return Site_MCP_Analytics::enabled();
+        },
         'run'      => function () {
             $items = [];
             foreach (Site_MCP_Seo_Not_Found::top() as $missing) {

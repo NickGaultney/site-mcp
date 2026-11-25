@@ -84,7 +84,9 @@ class Site_MCP_Audit
     {
         add_action(self::NIGHTLY, [__CLASS__, 'nightly']);
         // While the nightly audits are going, the hub wakes the site every minute to carry them on.
-        add_filter('site_mcp_tick_running', fn ($running) => $running || self::nightly_run());
+        add_filter('site_mcp_tick_running', function ($running) {
+            return $running || self::nightly_run();
+        });
         self::schedule();
     }
 
@@ -105,7 +107,9 @@ class Site_MCP_Audit
     public static function checks($section = null)
     {
         self::load();
-        return $section === null ? self::$checks : array_filter(self::$checks, fn ($c) => $c['section'] === $section);
+        return $section === null ? self::$checks : array_filter(self::$checks, function ($c) use ($section) {
+            return $c['section'] === $section;
+        });
     }
 
     public static function fixes()
@@ -118,7 +122,9 @@ class Site_MCP_Audit
     public static function sections()
     {
         $used = array_column(self::checks(), 'section');
-        return array_values(array_filter(array_keys(self::SECTIONS), fn ($s) => in_array($s, $used, true)));
+        return array_values(array_filter(array_keys(self::SECTIONS), function ($s) use ($used) {
+            return in_array($s, $used, true);
+        }));
     }
 
     private static function section_arg($section)
@@ -264,7 +270,9 @@ class Site_MCP_Audit
             }
         }
         $rank = array_flip(array_keys(self::SEVERITIES));
-        usort($findings, fn ($a, $b) => $rank[$a['severity']] <=> $rank[$b['severity']]);
+        usort($findings, function ($a, $b) use ($rank) {
+            return $rank[$a['severity']] <=> $rank[$b['severity']];
+        });
         return $report + ['findings' => $findings, 'passed' => $passed, 'could_not_check' => $unknown, 'fixes_applied' => self::applied_fixes($section)];
     }
 
@@ -381,8 +389,12 @@ class Site_MCP_Audit
         }
         self::schedule();
         $reports = array_map([__CLASS__, 'report'], self::sections());
-        $critical = array_sum(array_map(fn ($r) => $r['counts']['critical'], $reports));
-        $scores = implode(', ', array_map(fn ($r) => $r['label'] . ' ' . ($r['score'] ?? '-'), $reports));
+        $critical = array_sum(array_map(function ($r) {
+            return $r['counts']['critical'];
+        }, $reports));
+        $scores = implode(', ', array_map(function ($r) {
+            return $r['label'] . ' ' . ($r['score'] ?? '-');
+        }, $reports));
         Site_MCP_Log::add('audit_run', ['from' => self::FROM], 'ok', "Ran the nightly audits ($scores)" . ($critical ? sprintf(_n(', with %d critical finding.', ', with %d critical findings.', $critical), $critical) : '.'));
         // The holds go too, so the hub checks a held plugin for vulnerabilities even on a site whose updates are off.
         Site_MCP_Hub::report(['versions' => Site_MCP_Hub::versions(), 'audits' => self::summary(), 'held' => Site_MCP_Update_Holds::held_report()]);

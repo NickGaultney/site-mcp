@@ -112,7 +112,9 @@ class Site_MCP_Backup
     private static function prune()
     {
         $all = self::all();
-        $nightly = array_filter($all, fn ($m) => !empty($m['nightly']));
+        $nightly = array_filter($all, function ($m) {
+            return !empty($m['nightly']);
+        });
         $others = array_diff_key($all, $nightly);
         foreach (array_merge(array_slice($nightly, self::KEEP_NIGHTLY), array_slice($others, self::KEEP)) as $old) {
             self::remove(self::dir() . '/' . $old['id']);

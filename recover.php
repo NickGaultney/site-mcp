@@ -31,7 +31,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
 }
 
 // The note and its pointer start with a line that makes them print nothing when requested over the web.
-$read = fn ($file) => is_file($file) ? substr((string) file_get_contents($file), strlen("<?php exit; ?>\n")) : '';
+$read = function ($file) {
+    return is_file($file) ? substr((string) file_get_contents($file), strlen("<?php exit; ?>\n")) : '';
+};
 $note = trim($read(dirname(__DIR__) . '/.site-mcp-recover.php'));
 $state = $note !== '' ? json_decode($read($note), true) : null;
 if (!is_array($state) || !is_array($state['paths'] ?? null)) {

@@ -2,7 +2,9 @@
 defined('ABSPATH') || exit;
 
 add_action('site_mcp_register_tools', function () {
-    $text = fn ($description) => ['type' => 'string', 'description' => $description];
+    $text = function ($description) {
+        return ['type' => 'string', 'description' => $description];
+    };
 
     Site_MCP_Tools::add('business_details_update', [
         'group'       => 'audits',

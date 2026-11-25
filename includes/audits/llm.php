@@ -29,9 +29,13 @@ add_action('site_mcp_register_audits', function () {
             }
             return [
                 'id'          => 'business_schema_incomplete',
-                'title'       => 'The business details for AI assistants are missing the ' . Site_MCP_Ai_Check::list_words(array_map(fn ($key) => Site_MCP_Ai_Check::BUSINESS_FIELDS[$key][0], $missing)),
+                'title'       => 'The business details for AI assistants are missing the ' . Site_MCP_Ai_Check::list_words(array_map(function ($key) {
+                    return Site_MCP_Ai_Check::BUSINESS_FIELDS[$key][0];
+                }, $missing)),
                 'explanation' => 'AI assistants and search engines read the business details in the home page\'s schema (structured data that visitors don\'t see) to answer questions such as where the business is, when it\'s open and how to reach it. Without these they guess, or send people elsewhere. Same-as links tell them which social profiles and listings are this business\'s. ' . Site_MCP_Ai_Check::business_where(),
-                'items'       => array_map(fn ($key) => Site_MCP_Ai_Check::BUSINESS_FIELDS[$key][1], $missing),
+                'items'       => array_map(function ($key) {
+                    return Site_MCP_Ai_Check::BUSINESS_FIELDS[$key][1];
+                }, $missing),
             ];
         },
     ]);
@@ -40,7 +44,9 @@ add_action('site_mcp_register_audits', function () {
         'section'  => 'llm',
         'severity' => 'warning',
         'title'    => 'Product details in the schema',
-        'applies'  => fn () => (bool) array_filter(Site_MCP_Ai_Check::PRODUCT_TYPES, 'post_type_exists'),
+        'applies'  => function () {
+            return (bool) array_filter(Site_MCP_Ai_Check::PRODUCT_TYPES, 'post_type_exists');
+        },
         'run'      => function () {
             Site_MCP_Health::$exempt = true; // Reads up to ten product pages.
             $items = [];

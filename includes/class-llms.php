@@ -119,7 +119,9 @@ class Site_MCP_Llms
             return self::auto_pages();
         }
         $pages = array_map('get_post', $chosen);
-        return array_values(array_filter($pages, fn ($page) => $page && $page->post_status === 'publish' && $page->post_password === ''));
+        return array_values(array_filter($pages, function ($page) {
+            return $page && $page->post_status === 'publish' && $page->post_password === '';
+        }));
     }
 
     public static function serve($do)
@@ -185,7 +187,9 @@ class Site_MCP_Llms
     {
         $fluent = get_option('fluent_cart_store_settings', []);
         $fluent = is_array($fluent) ? $fluent : [];
-        $parts = array_map(fn ($key) => $fluent["store_$key"] ?? '', ['address1', 'address2', 'city', 'state', 'postcode', 'country']);
+        $parts = array_map(function ($key) use ($fluent) {
+            return $fluent["store_$key"] ?? '';
+        }, ['address1', 'address2', 'city', 'state', 'postcode', 'country']);
         if (!trim((string) ($fluent['store_address1'] ?? ''))) {
             [$country, $state] = array_pad(explode(':', (string) get_option('woocommerce_default_country')), 2, '');
             $parts = [get_option('woocommerce_store_address'), get_option('woocommerce_store_address_2'), get_option('woocommerce_store_city'), $state, get_option('woocommerce_store_postcode'), $country];
@@ -193,9 +197,13 @@ class Site_MCP_Llms
                 $parts = [];
             }
         }
-        $address = implode(', ', array_filter(array_map(fn ($part) => self::line($part), $parts), 'strlen'));
+        $address = implode(', ', array_filter(array_map(function ($part) {
+            return self::line($part);
+        }, $parts), 'strlen'));
         $contact = $address !== '' ? ['Address' => $address] : [];
-        return array_filter((array) apply_filters('site_mcp_llms_contact', $contact), fn ($value) => self::line($value) !== '');
+        return array_filter((array) apply_filters('site_mcp_llms_contact', $contact), function ($value) {
+            return self::line($value) !== '';
+        });
     }
 
     /** The shop's page (or product archive) and its product categories that have products. */
@@ -251,7 +259,9 @@ class Site_MCP_Llms
     {
         $skip = array_merge([(int) get_option('page_on_front'), (int) get_option('page_for_posts')], self::store_pages());
         $pages = get_posts(['post_type' => 'page', 'post_status' => 'publish', 'post_parent' => 0, 'has_password' => false, 'orderby' => ['menu_order' => 'ASC', 'title' => 'ASC'], 'numberposts' => 100]);
-        $pages = array_filter($pages, fn ($page) => !in_array($page->ID, $skip, true) && !preg_match(self::SKIP_SLUGS, $page->post_name));
+        $pages = array_filter($pages, function ($page) use ($skip) {
+            return !in_array($page->ID, $skip, true) && !preg_match(self::SKIP_SLUGS, $page->post_name);
+        });
         return array_slice(array_values($pages), 0, self::MAX_PAGES);
     }
 
@@ -275,7 +285,9 @@ class Site_MCP_Llms
     private static function paragraphs($text)
     {
         $text = preg_replace('/^[ \t]*#+[ \t]*/m', '', str_replace("\r", '', $text));
-        $paragraphs = array_map(fn ($p) => trim(preg_replace('/[ \t]+$/m', '', $p)), preg_split('/\n\s*\n/', trim($text)));
+        $paragraphs = array_map(function ($p) {
+            return trim(preg_replace('/[ \t]+$/m', '', $p));
+        }, preg_split('/\n\s*\n/', trim($text)));
         return array_values(array_filter($paragraphs, 'strlen'));
     }
 

@@ -127,7 +127,9 @@ class Site_MCP_Hardening
             if (headers_sent()) {
                 return;
             }
-            $sent = array_map(fn ($line) => strtolower(trim(strtok($line, ':'))), headers_list());
+            $sent = array_map(function ($line) {
+                return strtolower(trim(strtok($line, ':')));
+            }, headers_list());
             foreach (self::security_headers() as $name => $value) {
                 if (!in_array(strtolower($name), $sent, true)) {
                     header("$name: $value");
@@ -164,7 +166,9 @@ class Site_MCP_Hardening
             }
             return $response;
         }, 10, 3);
-        add_filter('wp_sitemaps_add_provider', fn ($provider, $name) => $name === 'users' ? false : $provider, 10, 2);
+        add_filter('wp_sitemaps_add_provider', function ($provider, $name) {
+            return $name === 'users' ? false : $provider;
+        }, 10, 2);
         add_filter('oembed_response_data', function ($data) {
             unset($data['author_url']);
             return $data;

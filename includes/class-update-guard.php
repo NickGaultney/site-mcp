@@ -206,10 +206,14 @@ class Site_MCP_Update_Guard
     /** Leaves a plugin out of the plugins this request loads. */
     public static function leave_out_plugin($item)
     {
-        $without = fn ($plugins) => array_values(array_diff((array) $plugins, [$item]));
+        $without = function ($plugins) use ($item) {
+            return array_values(array_diff((array) $plugins, [$item]));
+        };
         add_filter('option_active_plugins', $without, PHP_INT_MAX);
         // Only for loading them: afterwards the setting reads as it is.
-        add_action('plugins_loaded', fn () => remove_filter('option_active_plugins', $without, PHP_INT_MAX), PHP_INT_MIN);
+        add_action('plugins_loaded', function () use ($without) {
+            return remove_filter('option_active_plugins', $without, PHP_INT_MAX);
+        }, PHP_INT_MIN);
         return true;
     }
 
@@ -217,7 +221,9 @@ class Site_MCP_Update_Guard
     public static function leave_out_theme($item)
     {
         if (in_array($item, [get_option('stylesheet'), get_option('template')], true)) {
-            $none = fn () => 'site-mcp-left-out';
+            $none = function () {
+                return 'site-mcp-left-out';
+            };
             add_filter('stylesheet', $none, PHP_INT_MAX);
             add_filter('template', $none, PHP_INT_MAX);
             add_action('after_setup_theme', function () use ($none) {
@@ -237,7 +243,9 @@ class Site_MCP_Update_Guard
     {
         [$type, $slug, $locale] = array_pad(explode('/', $item, 3), 3, '');
         $domains = $type === 'core' ? ['default', 'admin', 'admin-network', 'continents-cities'] : [$slug];
-        add_filter('load_translation_file', fn ($file, $domain, $for) => in_array($domain, $domains, true) && $for === $locale ? '' : $file, PHP_INT_MAX, 3);
+        add_filter('load_translation_file', function ($file, $domain, $for) use ($domains, $locale) {
+            return in_array($domain, $domains, true) && $for === $locale ? '' : $file;
+        }, PHP_INT_MAX, 3);
         return true;
     }
 }

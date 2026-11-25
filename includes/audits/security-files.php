@@ -68,7 +68,9 @@ class Site_MCP_Security_Files
     public static function private_files()
     {
         $found = [];
-        $dirs = array_map(fn ($dir) => untrailingslashit(ABSPATH . $dir), self::BACKUP_FOLDERS);
+        $dirs = array_map(function ($dir) {
+            return untrailingslashit(ABSPATH . $dir);
+        }, self::BACKUP_FOLDERS);
         $dirs[] = untrailingslashit(WP_CONTENT_DIR);
         $dirs[] = untrailingslashit(wp_upload_dir(null, false)['basedir']);
         $dirs = array_merge($dirs, glob(untrailingslashit(wp_upload_dir(null, false)['basedir']) . '/backwpup-*', GLOB_ONLYDIR) ?: []);

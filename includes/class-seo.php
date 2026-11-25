@@ -532,7 +532,9 @@ class Site_MCP_Seo
             }
         }
         if (array_key_exists('opening_hours', $changes)) {
-            $saved['opening_hours'] = array_values(array_filter(array_map(fn ($line) => trim(preg_replace('/\s+/', ' ', (string) $line)), (array) $changes['opening_hours']), 'strlen'));
+            $saved['opening_hours'] = array_values(array_filter(array_map(function ($line) {
+                return trim(preg_replace('/\s+/', ' ', (string) $line));
+            }, (array) $changes['opening_hours']), 'strlen'));
             foreach ($saved['opening_hours'] as $line) {
                 if (!preg_match(self::OPENING_HOURS, $line)) {
                     $errors[] = "opening_hours \"$line\" isn't in the schema.org form: days then times, such as \"Mo-Fr 09:00-17:00\" or \"Sa 10:00-16:00\".";
@@ -540,7 +542,9 @@ class Site_MCP_Seo
             }
         }
         if (array_key_exists('same_as', $changes)) {
-            $saved['same_as'] = array_values(array_filter(array_map(fn ($url) => trim((string) $url), (array) $changes['same_as']), 'strlen'));
+            $saved['same_as'] = array_values(array_filter(array_map(function ($url) {
+                return trim((string) $url);
+            }, (array) $changes['same_as']), 'strlen'));
             foreach ($saved['same_as'] as $url) {
                 if (!preg_match('#^https?://[^\s/]+\.[^\s/]+#i', $url)) {
                     $errors[] = "same_as \"$url\" isn't a full web address (https://…).";

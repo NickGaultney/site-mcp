@@ -99,7 +99,9 @@ add_action('site_mcp_register_audits', function () {
             return [
                 'title'       => count($admins) . ' people have administrator access',
                 'explanation' => "Every administrator can change anything on the site, including installing plugins, so each account is a way in if its password is stolen. Give people the lowest role that covers their work (Editor for writing and editing, Shop Manager for orders) and keep administrator access to $max people or fewer.",
-                'items'       => array_map(fn ($u) => ['label' => $u->display_name !== $u->user_login ? "{$u->display_name} ({$u->user_login})" : $u->user_login, 'url' => get_edit_user_link($u->ID)], $admins),
+                'items'       => array_map(function ($u) {
+                    return ['label' => $u->display_name !== $u->user_login ? "{$u->display_name} ({$u->user_login})" : $u->user_login, 'url' => get_edit_user_link($u->ID)];
+                }, $admins),
             ];
         },
     ]);

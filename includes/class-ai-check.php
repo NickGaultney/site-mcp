@@ -60,7 +60,9 @@ class Site_MCP_Ai_Check
     /** Keys of BUSINESS_FIELDS missing from a business node. Addresses and opening hours are only expected of local businesses. */
     public static function business_gaps(array $node)
     {
-        $has = fn ($key) => !empty($node[$key]);
+        $has = function ($key) use ($node) {
+            return !empty($node[$key]);
+        };
         $missing = [];
         if (!$has('name')) {
             $missing[] = 'name';
@@ -104,7 +106,9 @@ class Site_MCP_Ai_Check
     {
         global $wpdb;
         $types = array_diff(get_post_types(['public' => true]), ['attachment']);
-        $in = implode(',', array_map(fn ($type) => $wpdb->prepare('%s', $type), $types));
+        $in = implode(',', array_map(function ($type) use ($wpdb) {
+            return $wpdb->prepare('%s', $type);
+        }, $types));
         $likes = [];
         foreach (array_merge(self::FAQ_MARKERS, ['?</h', 'wp:details']) as $needle) {
             $likes[] = $wpdb->prepare('post_content LIKE %s', '%' . $wpdb->esc_like($needle) . '%');
@@ -158,13 +162,17 @@ class Site_MCP_Ai_Check
     /** The Product nodes on a page. */
     public static function product_nodes(array $nodes)
     {
-        return array_values(array_filter($nodes, fn ($node) => in_array('Product', (array) ($node['@type'] ?? []), true) || in_array('ProductGroup', (array) ($node['@type'] ?? []), true)));
+        return array_values(array_filter($nodes, function ($node) {
+            return in_array('Product', (array) ($node['@type'] ?? []), true) || in_array('ProductGroup', (array) ($node['@type'] ?? []), true);
+        }));
     }
 
     /** What a Product node lacks of: image, description, price, currency, availability (name too, rarely). */
     public static function product_gaps(array $node)
     {
-        $missing = array_values(array_filter(['name', 'image', 'description'], fn ($key) => empty($node[$key])));
+        $missing = array_values(array_filter(['name', 'image', 'description'], function ($key) use ($node) {
+            return empty($node[$key]);
+        }));
         // Offers can be one Offer, a list, or an AggregateOffer holding offers of its own.
         $offers = [];
         $queue = isset($node['offers']) ? (array_is_list((array) $node['offers']) ? (array) $node['offers'] : [$node['offers']]) : [];
@@ -186,13 +194,19 @@ class Site_MCP_Ai_Check
             }
             return false;
         };
-        if (!$any(fn ($o) => isset($o['price']) && $o['price'] !== '' || isset($o['lowPrice']) || isset($o['priceSpecification']['price']))) {
+        if (!$any(function ($o) {
+            return isset($o['price']) && $o['price'] !== '' || isset($o['lowPrice']) || isset($o['priceSpecification']['price']);
+        })) {
             $missing[] = 'price';
         }
-        if (!$any(fn ($o) => !empty($o['priceCurrency']) || !empty($o['priceSpecification']['priceCurrency']))) {
+        if (!$any(function ($o) {
+            return !empty($o['priceCurrency']) || !empty($o['priceSpecification']['priceCurrency']);
+        })) {
             $missing[] = 'currency';
         }
-        if (!$any(fn ($o) => !empty($o['availability']))) {
+        if (!$any(function ($o) {
+            return !empty($o['availability']);
+        })) {
             $missing[] = 'availability';
         }
         return $missing;
@@ -278,12 +292,16 @@ class Site_MCP_Ai_Check
         }
         check_admin_referer('site_mcp_business');
         $post = wp_unslash($_POST);
-        $lines = fn ($key) => array_values(array_filter(array_map('trim', preg_split('/\r?\n/', (string) ($post[$key] ?? ''))), 'strlen'));
+        $lines = function ($key) use ($post) {
+            return array_values(array_filter(array_map('trim', preg_split('/\r?\n/', (string) ($post[$key] ?? ''))), 'strlen'));
+        };
         $changes = [
             'type'          => (string) ($post['type'] ?? ''),
             'telephone'     => (string) ($post['telephone'] ?? ''),
             'email'         => (string) ($post['email'] ?? ''),
-            'address'       => array_map(fn ($key) => (string) ($post[$key] ?? ''), array_combine(Site_MCP_Seo::ADDRESS_FIELDS, Site_MCP_Seo::ADDRESS_FIELDS)),
+            'address'       => array_map(function ($key) use ($post) {
+                return (string) ($post[$key] ?? '');
+            }, array_combine(Site_MCP_Seo::ADDRESS_FIELDS, Site_MCP_Seo::ADDRESS_FIELDS)),
             'opening_hours' => $lines('opening_hours'),
             'same_as'       => $lines('same_as'),
         ];

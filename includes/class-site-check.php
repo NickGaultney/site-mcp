@@ -47,7 +47,9 @@ class Site_MCP_Site_Check
         if (!self::$loaded) {
             self::$loaded = true;
             do_action('site_mcp_site_check_tabs');
-            uasort(self::$tabs, fn ($a, $b) => $a['order'] <=> $b['order']);
+            uasort(self::$tabs, function ($a, $b) {
+                return $a['order'] <=> $b['order'];
+            });
         }
         return self::$tabs;
     }
@@ -97,7 +99,9 @@ class Site_MCP_Site_Check
         $section = sanitize_key($_POST['section'] ?? '');
         try {
             $reports = Site_MCP_Audit::run($section === '' ? null : $section);
-            $found = array_sum(array_map(fn ($r) => count($r['findings']), $reports));
+            $found = array_sum(array_map(function ($r) {
+                return count($r['findings']);
+            }, $reports));
             self::notice('ok', ($section === '' ? 'All checks ran' : Site_MCP_Audit::SECTIONS[$section] . ' checks ran') . ': ' . ($found ? sprintf(_n('%d thing to look at.', '%d things to look at.', $found), $found) : 'nothing to fix.'));
         } catch (Throwable $e) {
             self::notice('error', $e->getMessage());
@@ -223,7 +227,9 @@ class Site_MCP_Site_Check
             }
         }
         $rank = array_flip(array_keys(Site_MCP_Audit::SEVERITIES));
-        usort($top, fn ($a, $b) => $rank[$a['severity']] <=> $rank[$b['severity']]);
+        usort($top, function ($a, $b) use ($rank) {
+            return $rank[$a['severity']] <=> $rank[$b['severity']];
+        });
         $checked = array_filter(array_column($tiles, 'checked'));
         ?>
         <div class="smcpc-bar">
@@ -361,7 +367,9 @@ class Site_MCP_Site_Check
     /** What to paste into Claude for a finding without a one-click fix. */
     public static function ask_text($section, array $finding)
     {
-        $items = array_map(fn ($i) => $i['label'] . (!empty($i['url']) ? " ({$i['url']})" : ''), array_slice($finding['items'], 0, 20));
+        $items = array_map(function ($i) {
+            return $i['label'] . (!empty($i['url']) ? " ({$i['url']})" : '');
+        }, array_slice($finding['items'], 0, 20));
         $more = count($finding['items']) - count($items);
         return sprintf(
             'Please fix this Site Check finding on %s: "%s" (%s, id %s). %s%s Start with audit_get for the %s section, and confirm the fix with audit_run.',

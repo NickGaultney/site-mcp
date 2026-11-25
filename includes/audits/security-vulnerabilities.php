@@ -9,6 +9,8 @@ add_action('site_mcp_register_audits', function () {
         'severity' => 'critical',
         'title'    => 'Known vulnerabilities in WordPress, plugins and themes',
         // Throws when the hub can't answer, so the check is "couldn't check", never "passed".
-        'run'      => fn () => Site_MCP_Vulnerabilities::findings(),
+        'run'      => function () {
+            return Site_MCP_Vulnerabilities::findings();
+        },
     ]);
 });

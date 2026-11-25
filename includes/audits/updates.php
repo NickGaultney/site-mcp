@@ -40,7 +40,9 @@ add_action('site_mcp_register_audits', function () {
                 'explanation' => 'An update that broke a key page, or failed to install, was put back to the version before and held. A held update is retried in each of the next ' . Site_MCP_Update_Holds::RETRIES . ' runs, then left alone until the hold is cleared or a newer version comes out.'
                     . ($stuck ? ' ' . ($stuck === 1 ? 'One has' : "$stuck have") . ' failed every try, so it stays on the old version, without the new version\'s fixes, until someone looks at why.' : '')
                     . ' Each one below says what went wrong. Clear a hold on this tab once the cause is fixed.',
-                'items'       => array_map(fn ($hold) => ['label' => sprintf('%s %s (retried %d of %d times): %s', $hold['name'], $hold['version'], min($hold['attempts'] - 1, Site_MCP_Update_Holds::RETRIES), Site_MCP_Update_Holds::RETRIES, $hold['message'])], $holds),
+                'items'       => array_map(function ($hold) {
+                    return ['label' => sprintf('%s %s (retried %d of %d times): %s', $hold['name'], $hold['version'], min($hold['attempts'] - 1, Site_MCP_Update_Holds::RETRIES), Site_MCP_Update_Holds::RETRIES, $hold['message'])];
+                }, $holds),
             ];
         },
     ]);
@@ -49,16 +51,22 @@ add_action('site_mcp_register_audits', function () {
         'section'  => 'updates',
         'severity' => 'critical',
         'title'    => 'Broken updates undone',
-        'applies'  => fn () => Site_MCP_Updates::run() !== null,
+        'applies'  => function () {
+            return Site_MCP_Updates::run() !== null;
+        },
         'run'      => function () {
-            $failed = array_values(array_filter(Site_MCP_Updates::run()['items'], fn ($item) => $item['status'] === 'rollback_failed'));
+            $failed = array_values(array_filter(Site_MCP_Updates::run()['items'], function ($item) {
+                return $item['status'] === 'rollback_failed';
+            }));
             if (!$failed) {
                 return null;
             }
             return [
                 'title'       => count($failed) === 1 ? "{$failed[0]['name']}'s update couldn't be undone" : count($failed) . " updates couldn't be undone",
                 'explanation' => "In the last update run, an update broke a key page and was put back to the version before, but the page still fails the check, so part of the site may still be broken. The run left the remaining updates alone. Look at the pages named below, and tell your maintainer: the backup made at the start of the run has the whole site as it was (its RESTORE.txt says how to put it back).",
-                'items'       => array_map(fn ($item) => ['label' => "{$item['name']}: {$item['message']}"], $failed),
+                'items'       => array_map(function ($item) {
+                    return ['label' => "{$item['name']}: {$item['message']}"];
+                }, $failed),
             ];
         },
     ]);
@@ -67,7 +75,9 @@ add_action('site_mcp_register_audits', function () {
         'section'  => 'updates',
         'severity' => 'warning',
         'title'    => 'Last update run finished',
-        'applies'  => fn () => Site_MCP_Updates::run() !== null,
+        'applies'  => function () {
+            return Site_MCP_Updates::run() !== null;
+        },
         'run'      => function () {
             $run = Site_MCP_Updates::run();
             if ($run['status'] !== 'failed') {
@@ -84,7 +94,9 @@ add_action('site_mcp_register_audits', function () {
         'section'  => 'updates',
         'severity' => 'warning',
         'title'    => 'Nightly update run on time',
-        'applies'  => fn () => Site_MCP_Updates::enabled() && Site_MCP_Updates::run() !== null,
+        'applies'  => function () {
+            return Site_MCP_Updates::enabled() && Site_MCP_Updates::run() !== null;
+        },
         'run'      => function () {
             $run = Site_MCP_Updates::run();
             $since = time() - (int) $run['started'];

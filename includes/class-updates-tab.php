@@ -38,7 +38,9 @@ class Site_MCP_Updates_Tab
     public static function set_time()
     {
         $time = sanitize_text_field(wp_unslash($_POST['updates_time'] ?? ''));
-        self::handle('site_mcp_updates_time', 'updates_set_time', ['time' => $time], fn () => Site_MCP_Updates::set_time($time));
+        self::handle('site_mcp_updates_time', 'updates_set_time', ['time' => $time], function () use ($time) {
+            return Site_MCP_Updates::set_time($time);
+        });
     }
 
     /** Adding an exclusion (item "kind:item id" from the list) or removing one (exclude 0, with item and kind). */
@@ -51,13 +53,19 @@ class Site_MCP_Updates_Tab
         }
         $exclude = !empty($_POST['exclude']);
         $note = sanitize_text_field(wp_unslash($_POST['note'] ?? ''));
-        self::handle('site_mcp_updates_exclude', 'updates_exclude', array_filter(['item' => $item, 'exclude' => $exclude, 'kind' => $kind, 'note' => $note], fn ($v) => $v !== null && $v !== ''), fn () => Site_MCP_Updates::exclude($item, $exclude, $kind, $note));
+        self::handle('site_mcp_updates_exclude', 'updates_exclude', array_filter(['item' => $item, 'exclude' => $exclude, 'kind' => $kind, 'note' => $note], function ($v) {
+            return $v !== null && $v !== '';
+        }), function () use ($item, $exclude, $kind, $note) {
+            return Site_MCP_Updates::exclude($item, $exclude, $kind, $note);
+        });
     }
 
     public static function clear_hold()
     {
         $item = sanitize_text_field(wp_unslash($_POST['item'] ?? ''));
-        self::handle('site_mcp_updates_clear_hold', 'updates_clear_hold', ['item' => $item], fn () => Site_MCP_Update_Holds::clear_hold($item));
+        self::handle('site_mcp_updates_clear_hold', 'updates_clear_hold', ['item' => $item], function () use ($item) {
+            return Site_MCP_Update_Holds::clear_hold($item);
+        });
     }
 
     /**
@@ -288,7 +296,9 @@ class Site_MCP_Updates_Tab
     private static function choices(array $status)
     {
         require_once ABSPATH . 'wp-admin/includes/plugin.php';
-        $taken = array_flip(array_map(fn ($e) => "{$e['kind']}:{$e['item']}", $status['excluded']));
+        $taken = array_flip(array_map(function ($e) {
+            return "{$e['kind']}:{$e['item']}";
+        }, $status['excluded']));
         $choices = ['Plugins' => [], 'Themes' => []];
         foreach (get_plugins() as $file => $plugin) {
             if (!Site_MCP_Updates::is_site_mcp($file) && dirname($file) !== dirname(Site_MCP_Features::BASENAME) && !isset($taken["plugin:$file"])) {

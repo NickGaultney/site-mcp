@@ -443,8 +443,12 @@ class Site_MCP_Admin
         }
         $settings = Site_MCP_Llms::settings();
         $auto = !is_array($settings['pages']);
-        $listed = array_map(fn ($page) => $page->ID, Site_MCP_Llms::pages());
-        $pages = array_filter(get_pages(['sort_column' => 'menu_order,post_title', 'number' => 300]), fn ($page) => $page->post_password === '');
+        $listed = array_map(function ($page) {
+            return $page->ID;
+        }, Site_MCP_Llms::pages());
+        $pages = array_filter(get_pages(['sort_column' => 'menu_order,post_title', 'number' => 300]), function ($page) {
+            return $page->post_password === '';
+        });
         $url = Site_MCP_Llms::url();
         ?>
         <form method="post" action="<?php echo $form; ?>" class="smcp-card smcp-llms" id="smcp-llms">

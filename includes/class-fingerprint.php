@@ -117,7 +117,9 @@ class Site_MCP_Fingerprint
         $like = implode(' OR ', array_fill(0, count(self::FORMS), 'post_content LIKE %s'));
         $id = $wpdb->get_var($wpdb->prepare(
             "SELECT ID FROM $wpdb->posts WHERE post_status = 'publish' AND post_type IN ('page', 'post') AND ($like) ORDER BY post_type = 'page' DESC, post_modified_gmt DESC LIMIT 1",
-            array_map(fn ($needle) => '%' . $wpdb->esc_like($needle) . '%', self::FORMS)
+            array_map(function ($needle) use ($wpdb) {
+                return '%' . $wpdb->esc_like($needle) . '%';
+            }, self::FORMS)
         ));
         return $id ? wp_make_link_relative(get_permalink($id)) : null;
     }
@@ -147,7 +149,9 @@ class Site_MCP_Fingerprint
         $visible = preg_replace('#<(script|style|svg|noscript|template|textarea)\b.*?</\1>#si', ' ', $html);
         $visible = preg_replace('#<!--.*?-->#s', ' ', $visible);
         $text = trim(preg_replace('/\s+/', ' ', html_entity_decode(wp_strip_all_tags($visible), ENT_QUOTES | ENT_HTML5, 'UTF-8')));
-        $has = fn ($tag, $role) => (bool) preg_match('#<' . $tag . '\b|\brole=["\']' . $role . '["\']#i', $visible);
+        $has = function ($tag, $role) use ($visible) {
+            return (bool) preg_match('#<' . $tag . '\b|\brole=["\']' . $role . '["\']#i', $visible);
+        };
         return [
             'header'     => $has('header', 'banner'),
             'nav'        => $has('nav', 'navigation'),

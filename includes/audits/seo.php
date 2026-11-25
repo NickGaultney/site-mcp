@@ -145,7 +145,9 @@ class Site_MCP_Seo_Audit
 
         $skip = array_filter([(int) get_option('page_on_front'), (int) get_option('page_for_posts')]);
         $pages = get_posts(['post_type' => 'page', 'post_status' => 'publish', 'post_parent' => 0, 'has_password' => false, 'orderby' => ['menu_order' => 'ASC', 'title' => 'ASC'], 'numberposts' => 50]);
-        $pages = array_filter($pages, fn ($p) => !in_array($p->ID, $skip, true) && !self::machinery($p));
+        $pages = array_filter($pages, function ($p) use ($skip) {
+            return !in_array($p->ID, $skip, true) && !self::machinery($p);
+        });
         foreach (array_slice(array_values($pages), 0, self::PAGES) as $post) {
             $targets[] = ['kind' => 'page', 'label' => self::title($post), 'url' => get_permalink($post)] + self::links($post);
         }
@@ -224,7 +226,9 @@ class Site_MCP_Seo_Audit
     /** The pages that loaded. */
     public static function loaded()
     {
-        return array_values(array_filter(self::pages(), fn ($p) => isset($p['page'])));
+        return array_values(array_filter(self::pages(), function ($p) {
+            return isset($p['page']);
+        }));
     }
 
     /** A finding's item for a fetched page, with an optional detail after its name. */
@@ -635,7 +639,9 @@ add_action('site_mcp_register_audits', function () {
         'run'      => function () {
             Site_MCP_Health::$exempt = true;
             $home = home_url('/');
-            $origin = fn ($url) => strtolower(wp_parse_url($url, PHP_URL_SCHEME) . '://' . wp_parse_url($url, PHP_URL_HOST) . (wp_parse_url($url, PHP_URL_PORT) ? ':' . wp_parse_url($url, PHP_URL_PORT) : ''));
+            $origin = function ($url) {
+                return strtolower(wp_parse_url($url, PHP_URL_SCHEME) . '://' . wp_parse_url($url, PHP_URL_HOST) . (wp_parse_url($url, PHP_URL_PORT) ? ':' . wp_parse_url($url, PHP_URL_PORT) : ''));
+            };
             $items = [];
             foreach (Site_MCP_Seo_Audit::other_addresses() as $url) {
                 $got = Site_MCP_Seo_Audit::follow($url);

@@ -34,34 +34,50 @@ class Site_MCP_Update_Kinds
         return [
             'core'        => [
                 'collect'        => [__CLASS__, 'core_updates'],
-                'apply'          => fn ($item) => self::upgrade_core($item['to']),
+                'apply'          => function ($item) {
+                    return self::upgrade_core($item['to']);
+                },
                 'paths'          => [__CLASS__, 'core_paths'],
                 'switched_on'    => [__CLASS__, 'core_switched_on'],
                 'switch_back_on' => [__CLASS__, 'core_back_on'],
-                'installed'      => fn () => (string) get_bloginfo('version'),
+                'installed'      => function () {
+                    return (string) get_bloginfo('version');
+                },
                 'leave_out'      => null, // Nothing can leave WordPress itself out: recover.php puts it back.
             ],
             'plugin'      => [
                 'collect'        => [__CLASS__, 'plugin_updates'],
-                'apply'          => fn ($item) => self::upgrade_plugin($item['item']),
+                'apply'          => function ($item) {
+                    return self::upgrade_plugin($item['item']);
+                },
                 'paths'          => [__CLASS__, 'plugin_paths'],
-                'switched_on'    => fn ($file) => ['active' => is_plugin_active($file)],
+                'switched_on'    => function ($file) {
+                    return ['active' => is_plugin_active($file)];
+                },
                 'switch_back_on' => [__CLASS__, 'plugin_back_on'],
                 'installed'      => [__CLASS__, 'plugin_installed'],
                 'leave_out'      => [Site_MCP_Update_Guard::class, 'leave_out_plugin'],
             ],
             'theme'       => [
                 'collect'        => [__CLASS__, 'theme_updates'],
-                'apply'          => fn ($item) => self::upgrade_theme($item['item']),
-                'paths'          => fn ($stylesheet) => [[get_theme_root($stylesheet) . '/' . $stylesheet, 'dir']],
-                'switched_on'    => fn () => ['stylesheet' => get_stylesheet()],
+                'apply'          => function ($item) {
+                    return self::upgrade_theme($item['item']);
+                },
+                'paths'          => function ($stylesheet) {
+                    return [[get_theme_root($stylesheet) . '/' . $stylesheet, 'dir']];
+                },
+                'switched_on'    => function () {
+                    return ['stylesheet' => get_stylesheet()];
+                },
                 'switch_back_on' => [__CLASS__, 'theme_back_on'],
                 'installed'      => [__CLASS__, 'theme_installed'],
                 'leave_out'      => [Site_MCP_Update_Guard::class, 'leave_out_theme'],
             ],
             'translation' => [
                 'collect'        => [__CLASS__, 'translation_updates'],
-                'apply'          => fn ($item) => self::upgrade_translation($item['item']),
+                'apply'          => function ($item) {
+                    return self::upgrade_translation($item['item']);
+                },
                 'paths'          => [__CLASS__, 'translation_paths'],
                 'switched_on'    => null,
                 'switch_back_on' => null,
@@ -214,7 +230,9 @@ class Site_MCP_Update_Kinds
         $out = [];
         foreach (wp_get_translation_updates() as $update) {
             if ($update->type === 'plugin') {
-                $file = array_key_first(array_filter($plugins, fn ($p, $f) => dirname($f) === $update->slug, ARRAY_FILTER_USE_BOTH));
+                $file = array_key_first(array_filter($plugins, function ($p, $f) use ($update) {
+                    return dirname($f) === $update->slug;
+                }, ARRAY_FILTER_USE_BOTH));
                 $name = $file ? $plugins[$file]['Name'] : $update->slug;
             } elseif ($update->type === 'theme') {
                 $name = wp_get_theme($update->slug)->get('Name') ?: $update->slug;
@@ -321,7 +339,9 @@ class Site_MCP_Update_Kinds
             return 'WordPress no longer offers the update.';
         }
         $skin = new WP_Ajax_Upgrader_Skin();
-        $result = self::quietly(fn () => (new Plugin_Upgrader($skin))->bulk_upgrade([$file], ['clear_update_cache' => false]));
+        $result = self::quietly(function () use ($skin, $file) {
+            return (new Plugin_Upgrader($skin))->bulk_upgrade([$file], ['clear_update_cache' => false]);
+        });
         return self::upgrade_error($skin, is_array($result) ? ($result[$file] ?? false) : $result, "the plugin's files");
     }
 
@@ -332,7 +352,9 @@ class Site_MCP_Update_Kinds
             return 'WordPress no longer offers the update.';
         }
         $skin = new WP_Ajax_Upgrader_Skin();
-        $result = self::quietly(fn () => (new Theme_Upgrader($skin))->bulk_upgrade([$stylesheet], ['clear_update_cache' => false]));
+        $result = self::quietly(function () use ($skin, $stylesheet) {
+            return (new Theme_Upgrader($skin))->bulk_upgrade([$stylesheet], ['clear_update_cache' => false]);
+        });
         return self::upgrade_error($skin, is_array($result) ? ($result[$stylesheet] ?? false) : $result, "the theme's files");
     }
 
@@ -347,14 +369,18 @@ class Site_MCP_Update_Kinds
         $offer = self::core_offer($version);
         if (!$offer) {
             // Asking again: WordPress forgets what it offered after some requests (its database upgrade, for one).
-            self::quietly(fn () => wp_version_check([], true));
+            self::quietly(function () {
+                return wp_version_check([], true);
+            });
             $offer = self::core_offer($version);
         }
         if (!$offer) {
             return 'WordPress no longer offers the update.';
         }
         $skin = new WP_Ajax_Upgrader_Skin();
-        $result = self::quietly(fn () => (new Core_Upgrader($skin))->upgrade($offer, ['attempt_rollback' => true, 'pre_check_md5' => false]));
+        $result = self::quietly(function () use ($skin, $offer) {
+            return (new Core_Upgrader($skin))->upgrade($offer, ['attempt_rollback' => true, 'pre_check_md5' => false]);
+        });
         return self::upgrade_error($skin, $result, "WordPress's files");
     }
 
@@ -377,7 +403,9 @@ class Site_MCP_Update_Kinds
             return 'WordPress no longer offers the update.';
         }
         $skin = new WP_Ajax_Upgrader_Skin();
-        $result = self::quietly(fn () => (new Language_Pack_Upgrader($skin))->bulk_upgrade([$update], ['clear_update_cache' => false]));
+        $result = self::quietly(function () use ($skin, $update) {
+            return (new Language_Pack_Upgrader($skin))->bulk_upgrade([$update], ['clear_update_cache' => false]);
+        });
         $error = self::upgrade_error($skin, is_array($result) ? ($result[0] ?? false) : $result, 'the translation files');
         if ($error === null) {
             self::installed_translation($update);
@@ -406,7 +434,9 @@ class Site_MCP_Update_Kinds
         $transient = ['core' => 'update_core', 'plugin' => 'update_plugins', 'theme' => 'update_themes'][$update->type];
         $updates = get_site_transient($transient);
         if (is_object($updates) && !empty($updates->translations)) {
-            $updates->translations = array_values(array_filter((array) $updates->translations, fn ($t) => !(((array) $t)['slug'] === $update->slug && ((array) $t)['language'] === $update->language)));
+            $updates->translations = array_values(array_filter((array) $updates->translations, function ($t) use ($update) {
+                return !(((array) $t)['slug'] === $update->slug && ((array) $t)['language'] === $update->language);
+            }));
             set_site_transient($transient, $updates);
         }
     }
