@@ -384,7 +384,8 @@ class Site_MCP_Audit
         $critical = array_sum(array_map(fn ($r) => $r['counts']['critical'], $reports));
         $scores = implode(', ', array_map(fn ($r) => $r['label'] . ' ' . ($r['score'] ?? '-'), $reports));
         Site_MCP_Log::add('audit_run', ['from' => self::FROM], 'ok', "Ran the nightly audits ($scores)" . ($critical ? sprintf(_n(', with %d critical finding.', ', with %d critical findings.', $critical), $critical) : '.'));
-        Site_MCP_Hub::report(['versions' => Site_MCP_Hub::versions(), 'audits' => self::summary()]);
+        // The holds go too, so the hub checks a held plugin for vulnerabilities even on a site whose updates are off.
+        Site_MCP_Hub::report(['versions' => Site_MCP_Hub::versions(), 'audits' => self::summary(), 'held' => Site_MCP_Updates::held_report()]);
     }
 
     /** Only one request runs the nightly audits at a time. A lock older than LOCK_SECONDS is taken to be from a request that died. */

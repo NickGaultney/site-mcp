@@ -1613,8 +1613,16 @@ class Site_MCP_Updates
                 'items'   => array_map(fn ($item) => array_intersect_key($item, array_flip(['kind', 'item', 'name', 'from', 'to', 'status', 'message'])) + (empty($item['check']) ? [] : ['check' => $pick($item['check'], ['page', 'signal', 'message'])]), $run['items']),
                 'skipped' => $pick($run['skipped'], ['kind', 'item', 'name', 'from', 'to', 'reason']),
             ],
-            'held'     => array_map(fn ($hold) => ['kind' => $hold['kind'], 'item' => $hold['item'], 'name' => $hold['name'], 'version' => $hold['version'], 'since' => $time($hold['since']), 'attempts' => (int) $hold['attempts'], 'message' => $hold['message']] + array_filter(['installed' => self::installed_version($hold)]), array_values(self::holds())),
+            'held'     => self::held_report(),
         ];
+    }
+
+    /** The holds as reports to the hub have them, with the version each item still runs. */
+    public static function held_report()
+    {
+        return array_map(function ($hold) {
+            return ['kind' => $hold['kind'], 'item' => $hold['item'], 'name' => $hold['name'], 'version' => $hold['version'], 'since' => gmdate('Y-m-d\TH:i:s\Z', (int) $hold['since']), 'attempts' => (int) $hold['attempts'], 'message' => $hold['message']] + array_filter(['installed' => self::installed_version($hold)]);
+        }, array_values(self::holds()));
     }
 
     /**

@@ -88,3 +88,30 @@ test('with the constant set, the nightly audits still run', function () {
     assert_contains('Ran the nightly audits', $row['message'] ?? '');
     assert_true(cron_has('site_mcp_audits_nightly'), 'Scheduled for the next night');
 });
+
+test("with the constant set, a held plugin's known vulnerability still reaches the hub with the nightly audits", function () {
+    run_cron('site_mcp_hub_sync');
+    $site = hub_admin('GET', '/v1/admin/fleet')[0];
+    hub_admin('POST', "/v1/admin/fleet/{$site['id']}/approve", ['approved' => true]);
+    run_cron('site_mcp_health_check');
+    publish_plugin('fixture-exposed', '1.0');
+    install_plugin('fixture-exposed', '1.0');
+    publish_vulnerabilities([['type' => 'plugin', 'slug' => 'fixture-exposed', 'name' => 'Fixture Exposed', 'to' => '1.0', 'fixed' => '2.0', 'cve' => 'CVE-2026-0116', 'title' => 'Fixture Exposed <= 1.0 - Stored XSS']]);
+    // Held from before the run was turned off.
+    $file = 'fixture-exposed/fixture-exposed.php';
+    update_option(Site_MCP_Updates::HOLDS, [$file => ['kind' => 'plugin', 'item' => $file, 'name' => 'Fixture Exposed', 'version' => '2.0', 'since' => time() - DAY_IN_SECONDS, 'last' => time() - DAY_IN_SECONDS, 'attempts' => 4, 'message' => 'Broke the home page.']], false);
+
+    for ($i = 0; $i < 10; $i++) {
+        run_cron('site_mcp_audits_nightly');
+        wp_cache_flush();
+        if (!get_option('site_mcp_audits_nightly_run')) {
+            break;
+        }
+    }
+
+    $site = hub_admin('GET', '/v1/admin/fleet')[0];
+    $problems = array_column(array_filter($site['problems'], fn ($p) => $p['item'] === $file), 'detail', 'kind');
+    assert_same(['held_vulnerable'], array_keys($problems), wp_json_encode($site['problems']));
+    assert_contains('Fixture Exposed 1.0 has a known vulnerability', $problems['held_vulnerable']);
+    assert_true(!in_array('vulnerable_plugin_fixture-exposed', array_column($site['problems'], 'item'), true), 'Not also a vulnerable finding of its own');
+});
