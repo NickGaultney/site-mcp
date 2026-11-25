@@ -3,22 +3,6 @@
 
 load_everywhere(__DIR__ . '/fixtures/die-mid-update.php');
 
-/** Time passes for the run's lock and the maintenance file, as if the worker had died $minutes ago. */
-function minutes_pass($minutes)
-{
-    global $wpdb;
-    $wpdb->query($wpdb->prepare("UPDATE $wpdb->options SET option_value = option_value - %d WHERE option_name = %s", $minutes * MINUTE_IN_SECONDS, Site_MCP_Updates::LOCK));
-    if (file_exists(ABSPATH . '.maintenance')) {
-        file_put_contents(ABSPATH . '.maintenance', '<?php $upgrading = ' . (time() - $minutes * MINUTE_IN_SECONDS) . '; ?>');
-    }
-}
-
-/** The run's request to itself to carry on, made by the site (as WP-Cron, the hub's wake-up or the run itself would). */
-function carry_on()
-{
-    return http('POST', 'wp-json/site-mcp/v1/updates/continue', ['body' => ['key' => Site_MCP_Updates::run()['key']], 'timeout' => 120]);
-}
-
 test('a worker that dies part-way through an item is taken over later, and the item is put back and given up on after three tries', function () {
     live_updates();
     publish_plugin('fixture-dies', '1.0', signup('dies_signup'));
@@ -29,15 +13,7 @@ test('a worker that dies part-way through an item is taken over later, and the i
     $file = 'fixture-dies/fixture-dies.php';
     touch(SITE_MCP_TESTS_UPDATES . 'die-mid-update');
 
-    // Up to the items in this process.
-    hold_continues();
-    add_filter('site_mcp_updates_chunk_seconds', '__return_zero');
-    do_action('site_mcp_updates_nightly', time());
-    for ($i = 0; $i < 40 && Site_MCP_Updates::run()['steps']['fingerprint']['status'] !== 'done'; $i++) {
-        Site_MCP_Updates::work();
-    }
-    remove_filter('site_mcp_updates_chunk_seconds', '__return_zero');
-    release_continues();
+    run_to_items();
     assert_same('pending', Site_MCP_Updates::run()['items'][0]['status']);
 
     for ($try = 1; $try <= 3; $try++) {

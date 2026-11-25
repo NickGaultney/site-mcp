@@ -370,3 +370,50 @@ function signup($name)
 {
     return "add_shortcode('$name', fn () => '<p>Join our newsletter.</p>');";
 }
+
+/** Starts tonight's run and works it in this process until it's about to update its first item. */
+function run_to_items()
+{
+    hold_continues();
+    add_filter('site_mcp_updates_chunk_seconds', '__return_zero');
+    do_action('site_mcp_updates_nightly', time());
+    for ($i = 0; $i < 40 && Site_MCP_Updates::run()['steps']['fingerprint']['status'] !== 'done'; $i++) {
+        Site_MCP_Updates::work();
+    }
+    remove_filter('site_mcp_updates_chunk_seconds', '__return_zero');
+    release_continues();
+}
+
+/** The run's request to itself to carry on, made by the site (as WP-Cron, the hub's wake-up or the run itself would). */
+function carry_on()
+{
+    return http('POST', 'wp-json/site-mcp/v1/updates/continue', ['body' => ['key' => Site_MCP_Updates::run()['key']], 'timeout' => 120]);
+}
+
+/**
+ * Time passes for the run's lock, the maintenance file and the update's
+ * crash-safety files, as if the worker had died $minutes ago.
+ */
+function minutes_pass($minutes)
+{
+    global $wpdb;
+    $wpdb->query($wpdb->prepare("UPDATE $wpdb->options SET option_value = option_value - %d WHERE option_name = %s", $minutes * MINUTE_IN_SECONDS, Site_MCP_Updates::LOCK));
+    if (file_exists(ABSPATH . '.maintenance')) {
+        file_put_contents(ABSPATH . '.maintenance', '<?php $upgrading = ' . (time() - $minutes * MINUTE_IN_SECONDS) . '; ?>');
+        touch(ABSPATH . '.maintenance', time() - $minutes * MINUTE_IN_SECONDS);
+    }
+    foreach (glob(Site_MCP_Backup::dir() . '/undo/in-progress*') ?: [] as $file) {
+        touch($file, time() - $minutes * MINUTE_IN_SECONDS);
+    }
+}
+
+/** Waits (up to $seconds) for the site's own requests to finish the run, and returns updates_status's last run. */
+function wait_for_run($seconds = 90)
+{
+    $until = microtime(true) + $seconds;
+    while ((Site_MCP_Updates::run()['status'] ?? '') === 'running' && microtime(true) < $until) {
+        usleep(250000);
+    }
+    wp_cache_flush();
+    return tool('updates_status')['last_run'];
+}

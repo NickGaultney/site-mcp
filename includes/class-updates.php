@@ -591,9 +591,10 @@ class Site_MCP_Updates
     }
 
     /**
-     * One item per call. An item found "started" was being worked on by a
-     * request that died: it's tried again (a live item first has its files
-     * put back), and given up on after ATTEMPTS tries.
+     * One piece of an item per call. A dry run does an item in one piece; a
+     * live item takes several (see live_piece()), so a request cut off
+     * part-way loses only the piece it was on. A piece cut off ATTEMPTS
+     * times is given up on.
      */
     private static function step_items(array &$run)
     {
@@ -607,15 +608,23 @@ class Site_MCP_Updates
             if ($broken) {
                 // Every check would fail from here on, and each update would be wrongly undone.
                 [$status, $message] = ['not_tried', "Not updated: the site still failed the layout check after {$broken['name']} was put back, so the run stopped updating."];
+            } elseif (!$run['dry_run']) {
+                $item['status'] = 'started';
+                $done = self::live_piece($run, $item);
+                if ($done === null) {
+                    self::save($run);
+                    return null;
+                }
+                [$status, $message] = $done;
             } elseif (++$item['attempts'] > self::ATTEMPTS) {
-                [$status, $message] = self::recover($run, $item, "Gave up on {$item['name']}: it was cut off part-way " . self::ATTEMPTS . ' times.');
+                [$status, $message] = ['failed', "Gave up on {$item['name']}: it was cut off part-way " . self::ATTEMPTS . ' times.'];
             } else {
                 $item['status'] = 'started';
                 self::save($run); // So a request that dies here counts as an attempt.
                 try {
                     [$status, $message] = self::process($run, $item);
                 } catch (Throwable $e) {
-                    [$status, $message] = self::recover($run, $item, "{$item['name']} failed: " . self::scrub($e->getMessage()));
+                    [$status, $message] = ['failed', "{$item['name']} failed: " . self::scrub($e->getMessage())];
                 }
             }
             if (!$run['dry_run']) {
@@ -640,16 +649,13 @@ class Site_MCP_Updates
     }
 
     /**
-     * Does one item. Returns [status, message]. A dry run only says what it
-     * would do, and runs the layout check, so it shows what the check would
-     * flag (with nothing changed, a false alarm) before updates are made for real.
-     * The differences found are kept in $item['check'].
+     * Does one item in a dry run. Returns [status, message]. It only says
+     * what it would do, and runs the layout check, so it shows what the check
+     * would flag (with nothing changed, a false alarm) before updates are made
+     * for real. The differences found are kept in $item['check'].
      */
     private static function process(array &$run, array &$item)
     {
-        if (!$run['dry_run']) {
-            return call_user_func_array(self::kinds()[$item['kind']]['apply'], [&$run, &$item]);
-        }
         $change = $item['from'] !== '' ? "from {$item['from']} to {$item['to']}" : "to {$item['to']}";
         if (!isset($run['fingerprint']['pages'])) {
             return ['would_update', "Would update {$item['name']} $change."]; // A run started before the layout check existed.
@@ -661,79 +667,240 @@ class Site_MCP_Updates
 
     /* ---------- Live updates, with undo for one item ---------- */
 
-    private static function update_plugin(array &$run, array &$item)
+    /**
+     * Does the next piece of a live item: returns null when there's more, or
+     * [status, message] when the item is done. $item['undo'] keeps where it
+     * got to (phase), so a request that dies part-way loses only its piece,
+     * and what's needed to put the item back from a later request: the copy
+     * of its files, what was switched on, and the database as it was.
+     *
+     * The phases: copy (the item's files aside, a folder per piece, then the
+     * database snapshot), update (WordPress's upgrader), check (the layout
+     * check, a page per piece, then the admin), and if the check fails or the
+     * update stopped part-way, undo (the files back, a folder per piece) and
+     * recheck (the layout check again). "dirty" is set from just before the
+     * upgrader starts until the files are back, while they may not be the
+     * old ones. A piece cut off ATTEMPTS times in a row is given up on.
+     */
+    private static function live_piece(array &$run, array &$item)
     {
-        return self::update($run, $item, fn () => self::upgrade_plugin($item['item']));
-    }
-
-    private static function update_theme(array &$run, array &$item)
-    {
-        return self::update($run, $item, fn () => self::upgrade_theme($item['item']));
-    }
-
-    private static function update_core(array &$run, array &$item)
-    {
-        if (isset($item['undo']) && $item['undo']['phase'] !== 'copy') {
-            self::upgrader_includes();
-            WP_Upgrader::release_lock('core_updater'); // Left by the request that died part-way through the update, which would refuse to start again for 15 minutes.
+        if (!isset($item['undo'])) {
+            $item['undo'] = ['phase' => 'copy', 'tries' => 0, 'done' => 0, 'updates' => 0, 'dirty' => false, 'copy' => self::undo_dir($run) . '/' . md5("{$item['kind']}/{$item['item']}"), 'paths' => self::undo_paths($item)] + self::switched_on($item);
         }
-        return self::update($run, $item, fn () => self::upgrade_core($item['to']));
+        $undo = &$item['undo'];
+        $phase = $undo['phase'];
+        try {
+            switch ($phase) {
+                case 'copy':
+                    return self::piece_copy($run, $item);
+                case 'update':
+                    return self::piece_update($run, $item);
+                case 'undo':
+                    return self::piece_undo($run, $item);
+                default:
+                    return self::piece_check($run, $item, $phase === 'recheck');
+            }
+        } catch (Throwable $e) {
+            $error = self::scrub($e->getMessage());
+            if ($phase === 'copy') {
+                return ['failed', "{$item['name']} failed: $error Nothing was changed."];
+            }
+            if ($phase === 'undo') {
+                return ['rollback_failed', (isset($undo['why']) ? "{$undo['why']} Putting {$item['name']} " . self::was($item) . ' back failed: ' : self::lead($item) . ', and putting ' . self::was($item) . ' back failed: ') . $error . ' ' . self::restore_hint($run)];
+            }
+            if ($phase === 'recheck') {
+                return ['rollback_failed', self::lead($item) . '. It was put back to ' . self::was($item) . ", but checking the site afterwards failed: $error " . self::restore_hint($run)];
+            }
+            $undo['why'] = $undo['why'] ?? "{$item['name']} failed: $error";
+            self::to_phase($item, 'undo');
+            return null;
+        }
     }
 
-    private static function update_translation(array &$run, array &$item)
+    /** Moves an item on to $phase, from its first piece. */
+    private static function to_phase(array &$item, $phase)
     {
-        return self::update($run, $item, fn () => self::upgrade_translation($item['item']));
+        $item['undo']['phase'] = $phase;
+        $item['undo']['tries'] = 0;
+        $item['undo']['done'] = 0;
+        unset($item['undo']['check']);
+    }
+
+    /** Counts a try at an item's piece, saved, so a request that dies part-way through it counts. Returns false once it has been cut off ATTEMPTS times. */
+    private static function try_piece(array &$run, array &$item)
+    {
+        if (++$item['undo']['tries'] > self::ATTEMPTS) {
+            return false;
+        }
+        self::save($run);
+        return true;
+    }
+
+    private static function gave_up(array $item)
+    {
+        return "Gave up on {$item['name']}: it was cut off part-way " . self::ATTEMPTS . ' times.';
+    }
+
+    /** Copies the item's files aside: a folder, or a run of single files, per piece. Then the database as it is. */
+    private static function piece_copy(array &$run, array &$item)
+    {
+        $undo = &$item['undo'];
+        if (!self::try_piece($run, $item)) {
+            return ['failed', self::gave_up($item) . ' Nothing was changed.'];
+        }
+        $fs = self::filesystem();
+        if ($undo['done'] === 0) {
+            if ($fs->exists($undo['copy'])) {
+                $fs->delete($undo['copy'], true); // Left from a copy that was cut off.
+            }
+            if (!wp_mkdir_p($undo['copy'])) {
+                throw new Site_MCP_Error("Couldn't make a folder for the copy of {$item['name']} in " . dirname($undo['copy']) . '.');
+            }
+        }
+        foreach (self::next_paths($undo) as $i) {
+            self::copy_path($item, $i);
+        }
+        $undo['done'] = $i + 1;
+        $undo['tries'] = 0;
+        if ($undo['done'] < count($undo['paths'])) {
+            return null;
+        }
+        $undo['database'] = self::database();
+        self::to_phase($item, 'update');
+        return null;
     }
 
     /**
-     * Updates one item: copies its files aside, updates it with $upgrade
-     * (which returns null, or why it couldn't), checks the site, and puts the
-     * files back if the check fails. $item['undo'] keeps what's needed to put
-     * it back, including from a later request if this one dies: the copy,
-     * what was switched on, the database as it was, and how far it got
-     * (phase: copy, update, check, undo).
+     * Updates the item with WordPress's upgrader. Found dirty, a request died
+     * part-way through the update: its files are put back first, and it's
+     * tried again (ATTEMPTS times in all).
      */
-    private static function update(array &$run, array &$item, callable $upgrade)
+    private static function piece_update(array &$run, array &$item)
     {
-        $change = $item['name'] . ($item['from'] !== '' ? " from {$item['from']}" : '') . " to {$item['to']}";
-        $was = $item['from'] !== '' ? $item['from'] : 'what it was';
-        if (isset($item['undo']) && $item['undo']['phase'] !== 'copy') {
-            self::put_back($item); // A request died part-way through this item: start again from the copy.
+        $undo = &$item['undo'];
+        if ($undo['dirty']) {
+            if ($undo['updates'] >= self::ATTEMPTS) {
+                $undo['why'] = self::gave_up($item);
+            } else {
+                $undo['retry'] = true;
+            }
+            self::to_phase($item, 'undo');
+            return null;
         }
-        if (!isset($item['undo'])) {
-            $item['undo'] = ['phase' => 'copy', 'copy' => self::undo_dir($run) . '/' . md5("{$item['kind']}/{$item['item']}"), 'paths' => self::undo_paths($item)] + self::switched_on($item);
+        $undo['updates']++;
+        $undo['dirty'] = true;
+        self::save($run);
+        if ($item['kind'] === 'core' && $undo['updates'] > 1) {
+            self::upgrader_includes();
+            WP_Upgrader::release_lock('core_updater'); // Left by the request that died part-way through the update, which would refuse to start again for 15 minutes.
         }
-        if ($item['undo']['phase'] === 'copy') {
-            self::save($run);
-            self::copy_aside($item);
-            $item['undo']['phase'] = 'update';
-            $item['undo']['database'] = self::database();
-            self::save($run);
-        }
-
-        $error = $upgrade();
+        $error = call_user_func(self::kinds()[$item['kind']]['apply'], $item);
         if ($error !== null) {
-            return self::recover($run, $item, "Couldn't update $change: $error");
+            $undo['why'] = "Couldn't update " . self::change($item) . ": $error";
+            self::to_phase($item, 'undo');
+            return null;
         }
-        $item['undo']['phase'] = 'check';
-        self::save($run);
-        $item['check'] = self::layout_check($run);
-        if (!$item['check']) {
-            return ['updated', "Updated $change. The layout check passes."];
-        }
+        self::to_phase($item, 'check');
+        return null;
+    }
 
-        // It broke the site: put it back, and check again.
-        $database = self::database_changes($item['undo']['database']);
-        $item['undo']['phase'] = 'undo';
-        self::save($run);
-        $broke = "Updated $change, but the layout check failed";
-        try {
-            self::put_back($item);
-        } catch (Throwable $e) {
-            return ['rollback_failed', "$broke, and putting $was back failed: " . self::scrub($e->getMessage()) . ' ' . self::restore_hint($run)];
+    /**
+     * The layout check, a key page per piece and then the admin, compared with
+     * the run's baseline at the end. Maintenance mode is ended first (every
+     * request answers 503 while it's on) and page caches are emptied. A page
+     * whose load is cut off ATTEMPTS times counts as not answering. After the
+     * update ($recheck false), a failing check puts the item back; after
+     * putting it back, it says how the item ends.
+     */
+    private static function piece_check(array &$run, array &$item, $recheck)
+    {
+        $undo = &$item['undo'];
+        if (!isset($undo['check'])) {
+            self::end_maintenance();
+            Site_MCP_Switch::purge_caches();
+            $undo['check'] = ['todo' => array_keys($run['fingerprint']['pages'] ?? []), 'pages' => [], 'assets' => [], 'admin' => null];
         }
-        $item['recheck'] = self::layout_check($run);
+        $check = &$undo['check'];
+        if ($check['todo']) {
+            $path = $check['todo'][0];
+            $check['pages'][$path] = self::try_piece($run, $item) ? Site_MCP_Fingerprint::take($path, $check['assets']) : ['status' => 0];
+            array_shift($check['todo']);
+            $undo['tries'] = 0;
+            return null;
+        }
+        if ($check['admin'] === null) {
+            $check['admin'] = self::try_piece($run, $item) ? self::admin_check() : [['page' => '/wp-admin/', 'signal' => 'status', 'before' => 200, 'after' => 0, 'message' => 'The admin (/wp-admin/) was cut off part-way ' . self::ATTEMPTS . ' times, so it may not answer.']];
+            $undo['tries'] = 0;
+            return null;
+        }
+        $found = array_merge(Site_MCP_Fingerprint::compare($run['fingerprint'] ?? ['pages' => []], ['pages' => $check['pages']]), $check['admin']);
+        unset($undo['check']);
+        if (!$recheck) {
+            $item['check'] = $found;
+            if (!$found) {
+                return ['updated', 'Updated ' . self::change($item) . '. The layout check passes.'];
+            }
+            // It broke the site: put it back, and check again.
+            $undo['database_changes'] = self::database_changes($undo['database']);
+            self::to_phase($item, 'undo');
+            return null;
+        }
+        $item['recheck'] = $found;
+        return self::verdict($run, $item);
+    }
+
+    /**
+     * Puts the item's files back from the copy, a folder (or a run of single
+     * files) per piece, then switches back on what its update switched off.
+     * After an update that was cut off part-way, it's then tried again;
+     * otherwise the site is checked again.
+     */
+    private static function piece_undo(array &$run, array &$item)
+    {
+        $undo = &$item['undo'];
+        if (!self::try_piece($run, $item)) {
+            return ['rollback_failed', self::lead($item) . ', and putting ' . self::was($item) . ' back was cut off part-way ' . self::ATTEMPTS . ' times, so it may be only partly back. ' . self::restore_hint($run)];
+        }
+        if (!is_dir($undo['copy'])) {
+            throw new Site_MCP_Error('the copy set aside before the update is missing.');
+        }
+        foreach (self::next_paths($undo) as $i) {
+            self::put_back_path($item, $i);
+        }
+        $undo['done'] = $i + 1;
+        $undo['tries'] = 0;
+        if ($undo['done'] < count($undo['paths'])) {
+            return null;
+        }
+        self::switch_back_on($item);
+        $undo['dirty'] = false;
+        if (!empty($undo['retry'])) {
+            unset($undo['retry']);
+            self::to_phase($item, 'update');
+        } else {
+            self::to_phase($item, 'recheck');
+        }
+        return null;
+    }
+
+    /** How an item that was put back ends, from the check after putting it back. Returns [status, message]. */
+    private static function verdict(array $run, array $item)
+    {
+        $undo = $item['undo'];
+        $was = self::was($item);
         $upgraded = $item['kind'] === 'core' ? self::database_upgraded($item) : null;
+        $database = $undo['database_changes'] ?? [];
+        if (isset($undo['why'])) {
+            $why = $undo['why'];
+            if ($item['recheck']) {
+                return ['rollback_failed', "$why It was put back to $was, but the site still fails the layout check, so it may still be broken.$upgraded " . self::restore_hint($run)];
+            }
+            if ($upgraded) {
+                return ['rolled_back_db', "$why Its files were put back to $was.$upgraded " . self::restore_hint($run)];
+            }
+            return ['failed', "$why It was put back to $was."];
+        }
+        $broke = self::lead($item);
         if ($item['recheck']) {
             return ['rollback_failed', "$broke. It was put back to $was, but the site still fails the layout check, so it may still be broken." . ($upgraded ?? ($database ? ' The update may also have changed the database (' . implode('; ', $database) . ').' : '')) . ' ' . self::restore_hint($run)];
         }
@@ -744,6 +911,30 @@ class Site_MCP_Updates
             return ['rolled_back_db', "$broke, so it was put back to $was. The update may have changed the database (" . implode('; ', $database) . "), which putting the files back doesn't undo. " . self::restore_hint($run)];
         }
         return ['rolled_back', "$broke, so it was put back to $was."];
+    }
+
+    /** "Fixture OK from 1.0 to 2.0" */
+    private static function change(array $item)
+    {
+        return $item['name'] . ($item['from'] !== '' ? " from {$item['from']}" : '') . " to {$item['to']}";
+    }
+
+    /** The version an item is put back to, in words. */
+    private static function was(array $item)
+    {
+        return $item['from'] !== '' ? $item['from'] : 'what it was';
+    }
+
+    /** How a message about an item being put back starts, without its full stop: why it was. */
+    private static function lead(array $item)
+    {
+        if (isset($item['undo']['why'])) {
+            return rtrim($item['undo']['why'], '.');
+        }
+        if (isset($item['undo']['database_changes'])) {
+            return 'Updated ' . self::change($item) . ', but the layout check failed';
+        }
+        return 'The update of ' . self::change($item) . ' was cut off part-way';
     }
 
     /**
@@ -760,33 +951,6 @@ class Site_MCP_Updates
             return null;
         }
         return " But WordPress had already upgraded its database for {$item['to']} (database version $before to $now), which putting the old files back doesn't undo, so the site needs restoring.";
-    }
-
-    /**
-     * After a live item stopped part-way (cut off, or an error): puts its
-     * files back if the update may have touched them, and checks the site.
-     * Returns [status, message] starting with $why.
-     */
-    private static function recover(array &$run, array &$item, $why)
-    {
-        if ($run['dry_run'] || !isset($item['undo']) || $item['undo']['phase'] === 'copy') {
-            return ['failed', $why . ($run['dry_run'] ? '' : ' Nothing was changed.')];
-        }
-        $was = $item['from'] !== '' ? $item['from'] : 'what it was';
-        try {
-            self::put_back($item);
-        } catch (Throwable $e) {
-            return ['rollback_failed', "$why Putting {$item['name']} $was back failed: " . self::scrub($e->getMessage()) . ' ' . self::restore_hint($run)];
-        }
-        $item['recheck'] = self::layout_check($run);
-        $upgraded = $item['kind'] === 'core' ? self::database_upgraded($item) : null;
-        if ($item['recheck']) {
-            return ['rollback_failed', "$why It was put back to $was, but the site still fails the layout check, so it may still be broken.$upgraded " . self::restore_hint($run)];
-        }
-        if ($upgraded) {
-            return ['rolled_back_db', "$why Its files were put back to $was.$upgraded " . self::restore_hint($run)];
-        }
-        return ['failed', "$why It was put back to $was."];
     }
 
     private static function restore_hint(array $run)
@@ -855,30 +1019,36 @@ class Site_MCP_Updates
         return $wp_filesystem;
     }
 
-    private static function copy_aside(array $item)
+    /** The paths an item's next copy or undo piece does: one folder, or a run of single files. */
+    private static function next_paths(array $undo)
     {
-        $fs = self::filesystem();
-        $base = $item['undo']['copy'];
-        if ($fs->exists($base)) {
-            $fs->delete($base, true); // Left from a copy that was cut off.
+        $out = [];
+        for ($i = $undo['done']; $i < count($undo['paths']); $i++) {
+            if ($out && ($undo['paths'][$i][1] !== 'file' || $undo['paths'][$out[0]][1] !== 'file')) {
+                break;
+            }
+            $out[] = $i;
         }
-        if (!wp_mkdir_p($base)) {
-            throw new Site_MCP_Error("Couldn't make a folder for the copy of {$item['name']} in " . dirname($base) . '.');
+        return $out;
+    }
+
+    /** Copies path $i of an item aside, into its copy folder. */
+    private static function copy_path(array $item, $i)
+    {
+        [$path, $how, $existed] = $item['undo']['paths'][$i];
+        if (!$existed) {
+            return;
         }
-        foreach ($item['undo']['paths'] as $i => [$path, $how, $existed]) {
-            if (!$existed) {
-                continue;
-            }
-            if ($how === 'file') {
-                $result = $fs->copy($path, "$base/$i", true) ?: new WP_Error('copy', "$path could not be copied.");
-            } elseif (!wp_mkdir_p("$base/$i")) {
-                $result = new WP_Error('mkdir', "$base/$i could not be made.");
-            } else {
-                $result = copy_dir($path, "$base/$i", $how === 'files' ? self::subfolders($path) : []);
-            }
-            if (is_wp_error($result)) {
-                throw new Site_MCP_Error("Couldn't copy {$item['name']} aside before updating it: " . $result->get_error_message());
-            }
+        $copy = $item['undo']['copy'] . "/$i";
+        if ($how === 'file') {
+            $result = self::filesystem()->copy($path, $copy, true) ?: new WP_Error('copy', "$path could not be copied.");
+        } elseif (!wp_mkdir_p($copy)) {
+            $result = new WP_Error('mkdir', "$copy could not be made.");
+        } else {
+            $result = copy_dir($path, $copy, $how === 'files' ? self::subfolders($path) : []);
+        }
+        if (is_wp_error($result)) {
+            throw new Site_MCP_Error("Couldn't copy {$item['name']} aside before updating it: " . $result->get_error_message());
         }
     }
 
@@ -889,42 +1059,35 @@ class Site_MCP_Updates
     }
 
     /**
-     * Puts the item's files back from the copy, as they were (files the
-     * update added are removed), and switches back on what it was switched
-     * on. Throws if it can't.
+     * Puts path $i of an item back from the copy, as it was: files the
+     * update added are removed. Throws if it can't.
      */
-    private static function put_back(array $item)
+    private static function put_back_path(array $item, $i)
     {
         $fs = self::filesystem();
-        $base = $item['undo']['copy'];
-        if (!is_dir($base)) {
+        [$path, $how, $existed] = $item['undo']['paths'][$i];
+        $copy = $item['undo']['copy'] . "/$i";
+        if (!$existed) {
+            if ($fs->exists($path) && !$fs->delete($path, true)) {
+                throw new Site_MCP_Error("$path, which the update added, could not be removed.");
+            }
+            return;
+        }
+        if (!file_exists($copy)) {
             throw new Site_MCP_Error('the copy set aside before the update is missing.');
         }
-        foreach ($item['undo']['paths'] as $i => [$path, $how, $existed]) {
-            $copy = "$base/$i";
-            if (!$existed) {
-                if ($fs->exists($path) && !$fs->delete($path, true)) {
-                    throw new Site_MCP_Error("$path, which the update added, could not be removed.");
-                }
-                continue;
-            }
-            if (!file_exists($copy)) {
-                throw new Site_MCP_Error('the copy set aside before the update is missing.');
-            }
-            if ($how === 'file') {
-                $result = $fs->copy($copy, $path, true) ?: new WP_Error('copy', "$path could not be copied back.");
-            } else {
-                // Copied over what's there, rather than deleted first, so the site isn't left without the folder.
-                $result = (is_dir($path) || wp_mkdir_p($path)) ? copy_dir($copy, $path) : new WP_Error('mkdir', "$path could not be made.");
-                if (!is_wp_error($result)) {
-                    self::prune($copy, $path, $how === 'dir');
-                }
-            }
-            if (is_wp_error($result)) {
-                throw new Site_MCP_Error($result->get_error_message());
+        if ($how === 'file') {
+            $result = $fs->copy($copy, $path, true) ?: new WP_Error('copy', "$path could not be copied back.");
+        } else {
+            // Copied over what's there, rather than deleted first, so the site isn't left without the folder.
+            $result = (is_dir($path) || wp_mkdir_p($path)) ? copy_dir($copy, $path) : new WP_Error('mkdir', "$path could not be made.");
+            if (!is_wp_error($result)) {
+                self::prune($copy, $path, $how === 'dir');
             }
         }
-        self::switch_back_on($item);
+        if (is_wp_error($result)) {
+            throw new Site_MCP_Error($result->get_error_message());
+        }
     }
 
     /** Removes what's in $dir but not in $copy: files, and with $deep folders too. */
@@ -1181,12 +1344,18 @@ class Site_MCP_Updates
     private static function layout_check(array $run)
     {
         if (!$run['dry_run']) {
-            if (file_exists(ABSPATH . '.maintenance')) {
-                @unlink(ABSPATH . '.maintenance');
-            }
+            self::end_maintenance();
             Site_MCP_Switch::purge_caches();
         }
         return array_merge(Site_MCP_Fingerprint::check($run['fingerprint']), self::admin_check());
+    }
+
+    /** Ends WordPress's maintenance mode, which an update turns on (and a request that died part-way through one leaves on). */
+    private static function end_maintenance()
+    {
+        if (file_exists(ABSPATH . '.maintenance')) {
+            @unlink(ABSPATH . '.maintenance');
+        }
     }
 
     /** The admin's health check, signed in as an administrator (there's no signed-in user in cron or the run's own requests). */
@@ -1407,16 +1576,16 @@ class Site_MCP_Updates
      * Kinds of item, in the order they're updated. Each collects the items
      * that have an update: [item (its id), name, from, to, package (whether a
      * download is offered)]. Download addresses aren't kept: premium plugins
-     * put licence keys in them. "apply" updates one item in a live run,
-     * callable(array &$run, array &$item): [status, message].
+     * put licence keys in them. "apply" runs WordPress's upgrader for one item
+     * in a live run, callable(array $item): null, or why it couldn't.
      */
     private static function kinds()
     {
         return [
-            'core'        => ['collect' => [__CLASS__, 'core_updates'], 'apply' => [__CLASS__, 'update_core']],
-            'plugin'      => ['collect' => [__CLASS__, 'plugin_updates'], 'apply' => [__CLASS__, 'update_plugin']],
-            'theme'       => ['collect' => [__CLASS__, 'theme_updates'], 'apply' => [__CLASS__, 'update_theme']],
-            'translation' => ['collect' => [__CLASS__, 'translation_updates'], 'apply' => [__CLASS__, 'update_translation']],
+            'core'        => ['collect' => [__CLASS__, 'core_updates'], 'apply' => fn ($item) => self::upgrade_core($item['to'])],
+            'plugin'      => ['collect' => [__CLASS__, 'plugin_updates'], 'apply' => fn ($item) => self::upgrade_plugin($item['item'])],
+            'theme'       => ['collect' => [__CLASS__, 'theme_updates'], 'apply' => fn ($item) => self::upgrade_theme($item['item'])],
+            'translation' => ['collect' => [__CLASS__, 'translation_updates'], 'apply' => fn ($item) => self::upgrade_translation($item['item'])],
         ];
     }
 
