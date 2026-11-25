@@ -109,3 +109,43 @@ test("a site waiting for approval keeps its reports until it's approved", functi
     run_cron('site_mcp_health_check');
     assert_same($waiting, hub_site()['report']['run']['id']);
 });
+
+/** A live run whose fixture-sticky update can't be undone (version 2 switches off a setting version 1 reads too). */
+function sticky_rollback_failure()
+{
+    if (!is_dir(WP_PLUGIN_DIR . '/fixture-sticky')) {
+        live_updates();
+        publish_plugin('fixture-sticky', '1.0', "if (!get_option('fixture_sticky_off')) { " . signup('sticky_signup') . ' }');
+        install_plugin('fixture-sticky', '1.0');
+        publish_plugin('fixture-sticky', '2.0', "update_option('fixture_sticky_off', 1);");
+        shortcode_page('Sticky', '<!-- wp:shortcode -->[sticky_signup]<!-- /wp:shortcode -->');
+    }
+    delete_option('fixture_sticky_off');
+    plugin_updates();
+    nightly_run();
+    $item = array_column(Site_MCP_Updates::run()['items'], null, 'item')['fixture-sticky/fixture-sticky.php'];
+    assert_same('rollback_failed', $item['status'], $item['message']);
+    return $item;
+}
+
+test("a failed rollback the hub has isn't emailed by the site", function () {
+    sticky_rollback_failure();
+    assert_same('rollback_failed', array_column(hub_site()['problems'], 'kind', 'item')['fixture-sticky/fixture-sticky.php'] ?? null);
+    assert_same([], sent_mail(), 'The hub emails the maintainer');
+});
+
+test("when the hub can't be reached, the site emails a failed rollback to the alert address itself, once a day", function () {
+    hub_down();
+    $item = sticky_rollback_failure();
+    $mail = sent_mail();
+    assert_same(1, count($mail), wp_json_encode($mail));
+    assert_same([get_option('admin_email')], $mail[0]['to']);
+    assert_contains("couldn't be undone", $mail[0]['subject']);
+    assert_contains('Fixture Sticky', $mail[0]['message']);
+    assert_contains($item['message'], $mail[0]['message']);
+    assert_contains("couldn't be reached", $mail[0]['message']);
+
+    sticky_rollback_failure();
+    hub_down(false);
+    assert_same(1, count(sent_mail()), 'Not again the same day');
+});

@@ -25,7 +25,10 @@ defined('ABSPATH') || exit;
  * site every minute while it runs) and when it ends, and the nightly audits
  * that follow send their summary. A run's final report and the audit summary
  * are kept until the hub has them: if the hub can't be reached, or hasn't
- * approved the site yet, the hourly check and the next run send them.
+ * approved the site yet, the hourly check and the next run send them. A run
+ * whose final report can't reach the hub emails its immediate problems (a
+ * failed rollback, a database that may have changed) to the alert address
+ * itself, so the hub isn't a single point of failure.
  */
 class Site_MCP_Hub
 {
@@ -36,6 +39,10 @@ class Site_MCP_Hub
     const REPORTS = 'site_mcp_hub_reports';
     /** How many unsent reports are kept. Older ones are dropped: the hub only needs the latest. */
     const KEEP_REPORTS = 5;
+    /** When the site last emailed each immediate problem itself, because the hub couldn't be reached ({status:item => time}). */
+    const ALERTED = 'site_mcp_hub_alerted';
+    /** Item statuses the hub emails about at once, so the site emails them itself when the hub can't be reached. */
+    const IMMEDIATE = ['rollback_failed' => "an update couldn't be undone", 'rolled_back_db' => 'an update was undone, but it may have changed the database'];
     /** When the last tick ran (autoload off). */
     const TICKED = 'site_mcp_tick';
     /** Ticks closer together than this run nothing. The hub wakes a site at most once a minute. */
@@ -157,7 +164,7 @@ class Site_MCP_Hub
             $queue[] = $report + ['kept' => time()];
             update_option(self::REPORTS, array_slice($queue, -self::KEEP_REPORTS), false);
         }
-        $error = self::send_reports();
+        [$error, $unreachable] = self::send_reports() + [null, false];
         if ($error === null && !$keep && self::token() !== '') {
             try {
                 self::request('POST', '/v1/status/report', $report);
@@ -167,6 +174,45 @@ class Site_MCP_Hub
         }
         if ($error !== null && $keep) {
             self::log($report, 'error', "Couldn't send " . self::what($report) . " to the hub: $error It's kept, and sent with the hourly check or the next run.");
+            if ($unreachable && isset($report['run'])) {
+                self::email_problems($report, $error);
+            }
+        }
+    }
+
+    /**
+     * Emails the alert address about a run's immediate problems, for when the
+     * hub (which would email the maintainer) can't be reached. Each problem is
+     * emailed at most once a day, as the server health alerts are.
+     */
+    private static function email_problems(array $report, $error)
+    {
+        wp_cache_delete(self::ALERTED, 'options');
+        $alerted = array_filter((array) get_option(self::ALERTED, []), function ($time) {
+            return time() - (int) $time < DAY_IN_SECONDS - 5 * MINUTE_IN_SECONDS;
+        });
+        $new = [];
+        foreach ($report['run']['items'] ?? [] as $item) {
+            $key = "{$item['status']}:{$item['item']}";
+            if (isset(self::IMMEDIATE[$item['status']]) && !isset($alerted[$key])) {
+                $new[$key] = $item;
+            }
+        }
+        if (!$new) {
+            return;
+        }
+        $site = wp_specialchars_decode(get_bloginfo('name'), ENT_QUOTES);
+        $first = reset($new);
+        $subject = "[$site] " . ucfirst(self::IMMEDIATE[$first['status']]) . (count($new) > 1 ? ' (and ' . (count($new) - 1) . ' more)' : '');
+        $body = "The nightly update run on " . home_url('/') . ' found ' . (count($new) === 1 ? 'a problem' : count($new) . ' problems') . " that needs you now:\n";
+        foreach ($new as $item) {
+            $body .= "\n- {$item['name']}: " . self::IMMEDIATE[$item['status']] . ".\n  {$item['message']}\n";
+        }
+        $body .= "\nThe Site MCP hub at " . self::url() . " couldn't be reached ($error), so the site emailed you itself. Its report is kept and sent when the hub is back.\n"
+            . 'Details: ' . admin_url('admin.php?page=site-mcp-check&tab=updates') . "\nYou'll hear about each problem at most once a day this way.\n";
+        if (Site_MCP_Health::email([$subject, $body])) {
+            update_option(self::ALERTED, array_fill_keys(array_keys($new), time()) + $alerted, false);
+            self::log($report, 'ok', "The hub couldn't be reached, so the site emailed the alert address about " . implode(', ', array_column($new, 'name')) . '.');
         }
     }
 
@@ -180,14 +226,16 @@ class Site_MCP_Hub
 
     /**
      * Sends the kept reports, oldest first, stopping at the first the hub
-     * doesn't take. Returns null when none are left, or why one wasn't sent.
+     * doesn't take. Returns [] when none are left, or [why one wasn't sent,
+     * whether the hub couldn't be reached (no answer, a server error, or the
+     * site couldn't register)].
      */
     private static function send_reports()
     {
         $queue = self::queued();
         while ($queue) {
             if (self::token() === '') {
-                return "This site hasn't registered with the hub yet.";
+                return ["This site hasn't registered with the hub yet.", self::state()['error'] !== '']; // Unreachable if the last try to register failed.
             }
             $report = $queue[0];
             $kept = (int) ($report['kept'] ?? 0);
@@ -195,11 +243,11 @@ class Site_MCP_Hub
             try {
                 [$code, $data] = self::request('POST', '/v1/status/report', $report);
             } catch (Site_MCP_Error $e) {
-                return $e->getMessage() . '.';
+                return [$e->getMessage() . '.', true];
             }
             if ($code === 401 || $code === 403 || $code >= 500) {
                 // Re-registering (401) or approval (403) comes from the hourly check.
-                return 'The hub answered: ' . ($data['error'] ?? "HTTP $code") . '.';
+                return ['The hub answered: ' . ($data['error'] ?? "HTTP $code") . '.', $code >= 500];
             }
             array_shift($queue);
             update_option(self::REPORTS, $queue, false);
@@ -210,7 +258,7 @@ class Site_MCP_Hub
                 self::log($report, 'error', "The hub refused $what, so it was dropped: " . ($data['error'] ?? "HTTP $code"));
             }
         }
-        return null;
+        return [];
     }
 
     /** What a report is, for the activity log. */
