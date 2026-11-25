@@ -38,11 +38,18 @@ test("the constant takes the nightly run off WP-Cron in the site's own requests,
     assert_true(cron_has('site_mcp_audits_nightly'), 'The nightly audits are still scheduled');
 });
 
-test('wp-admin says the run is turned off in wp-config.php, and saving the form there leaves it off', function () {
+test('the Updates tab says the run is turned off in wp-config.php, with no switch, and saving its form leaves it off', function () {
     with_wp_config(OFF, function () {
-        $page = admin_http('GET', 'wp-admin/options-general.php?page=site-mcp')['body'];
-        assert_contains('Turned off for this site in wp-config.php (SITE_MCP_AUTO_UPDATES)', $page);
+        $page = admin_http('GET', 'wp-admin/admin.php?page=site-mcp-check&tab=updates')['body'];
+        $schedule = page_text($page, 'smcpc-updates-schedule');
+        assert_contains('Nightly updates Off', $schedule);
+        assert_contains('Turned off for this site in wp-config.php (SITE_MCP_AUTO_UPDATES) by your maintainer', $schedule);
+        assert_true(!str_contains($page, 'name="enabled"') && !str_contains($page, 'name="auto_updates"'), 'Nothing on the page turns it on');
         assert_same(302, admin_post('site_mcp_updates_time', ['updates_time' => '02:00', 'enabled' => '1', 'auto_updates' => '1'])['status']);
+
+        $tab = admin_http('GET', 'wp-admin/admin.php?page=site-mcp-check&tab=updates')['body'];
+        assert_contains('id="smcpc-updates_off"', $tab, 'The checks ran again after the form, in a request that has the constant');
+        assert_contains('Nightly updates are turned off for this site', $tab);
     });
     assert_true(!cron_has('site_mcp_updates_nightly'), 'Still not scheduled');
 });
@@ -68,6 +75,9 @@ test('with the constant set, no run starts, whatever the tools or live mode say'
     assert_same(null, Site_MCP_Updates::run(), 'No run was started');
     assert_same('1.0', plugin_version('fixture-ok/fixture-ok.php'));
     assert_true(!cron_has('site_mcp_updates_nightly'));
+
+    $findings = array_column(tool('audit_run', ['section' => 'updates'])['findings'], 'severity', 'id');
+    assert_same(['updates_off' => 'warning'], $findings, 'The Updates checks warn that the run is off, and nothing else');
 });
 
 test('with the constant set, the nightly audits still run', function () {

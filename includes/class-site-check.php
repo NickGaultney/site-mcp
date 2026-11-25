@@ -232,7 +232,7 @@ class Site_MCP_Site_Check
         </div>
         <section class="smcpc-tiles">
             <?php foreach ($tiles as $key => $r) : ?>
-                <a class="smcpc-tile" href="<?php echo esc_url(self::url($key)); ?>">
+                <a class="smcpc-tile" id="smcpc-tile-<?php echo esc_attr($key); ?>" href="<?php echo esc_url(self::url($key)); ?>">
                     <span class="smcpc-tile__label"><?php echo esc_html(self::tabs()[$key]['label']); ?></span>
                     <strong class="smcpc-tile__value <?php echo esc_attr(self::score_class($r['score'])); ?>"><?php echo $r['score'] === null ? '–' : (int) $r['score']; ?></strong>
                     <span class="smcpc-tile__note"><?php echo esc_html($r['checked'] ? self::counts_text($r['counts']) : 'Not checked yet'); ?></span>

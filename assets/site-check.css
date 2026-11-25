@@ -47,3 +47,23 @@
 .smcpc-counts strong { font-variant-numeric: tabular-nums; }
 .smcpc-form .smcpc-field { display: grid; gap: 4px; max-width: 32em; }
 .smcpc-form .smcpc-field label { font-weight: 600; }
+
+/* Updates tab (Site_MCP_Updates_Tab) */
+.smcpc-pill { display: inline-block; margin-left: 6px; padding: 1px 8px; border-radius: 10px; font-size: 12px; font-weight: 600; vertical-align: middle; }
+.smcpc-pill--ok { background: #edfaef; color: #00450c; }
+.smcpc-pill--bad { background: #fcf0f1; color: #8a2424; }
+.smcpc-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; margin: 12px 0 4px; }
+.smcpc-row .smcpc-field { margin: 0; }
+.smcpc-row select, .smcpc-row input[type="text"] { width: 100%; max-width: 100%; }
+.smcpc-field--wide { flex: 1 1 16em; }
+.smcpc-updates { margin: 8px 0 0; }
+.smcpc-update { padding: 8px 0; border-top: 1px solid #f0f0f1; }
+.smcpc-update:first-child { border-top: 0; }
+.smcpc-update__head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.smcpc-update p { margin: 4px 0 6px; max-width: 75ch; overflow-wrap: anywhere; }
+.smcpc-status { padding: 1px 8px; border-radius: 10px; background: #f0f0f1; color: var(--c-ink); font-size: 12px; white-space: nowrap; }
+.smcpc-update--updated .smcpc-status { background: #edfaef; color: #00450c; }
+.smcpc-update--rolled_back .smcpc-status, .smcpc-update--rolled_back_db .smcpc-status, .smcpc-update--failed .smcpc-status, .smcpc-update--not_tried .smcpc-status { background: #fcf9e8; color: #6e4a00; }
+.smcpc-update--rollback_failed .smcpc-status { background: #fcf0f1; color: #8a2424; }
+.smcpc-left-out { margin-top: 10px; }
+.smcpc-left-out summary { cursor: pointer; color: var(--c-accent); }
