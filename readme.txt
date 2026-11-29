@@ -4,7 +4,7 @@ Tags: mcp, claude, ai, oauth, block theme
 Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 1.8.0
+Stable tag: 1.9.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -102,6 +102,14 @@ Only files can be put back, so an update that changed the database is reported a
 Claude can show the last run (updates_status), exclude a plugin or theme (updates_exclude), clear a hold (updates_clear_hold) and move the run to another time (updates_set_time). The Updates tab on Site Check has the same controls and its own checks. None of this emails the site's owner. Each run reports to the hub (Site MCP's maintainer's server) when it starts and finishes, never with customer data, passwords or keys; a report the hub doesn't get is kept and sent later, and if the hub can't be reached, an update that couldn't be undone or that may have changed the database is emailed to the alert address instead.
 
 == Changelog ==
+
+= 1.9.0 =
+* Site Check, a new top-level page in wp-admin with Overview, Security, SEO, AI & LLMs and Updates tabs: scored audits with each finding explained in plain language, one-click fixes where they're safe, and text to hand to Claude for the rest. New audits tools: audit_get and audit_run. The audits also run every night.
+* Security audit: WordPress, plugin and theme settings, files and server checks, and known vulnerabilities in installed versions, looked up through the hub. One-click fixes, each with an Undo: turn off the code editors, hide usernames, turn off XML-RPC, add security headers. New security_fix tool.
+* SEO audit and crawl: indexing, sitemap, robots.txt, titles, descriptions, headings, alt text, canonical links, share images, structured data and redirects, plus broken links, slow pages and heavy images from a background crawl, and the missing pages visitors hit most. Search and social tags are printed when no SEO plugin does it, and seo_meta_update writes Yoast's or Rank Math's fields when one is active.
+* AI and LLM discoverability: /llms.txt (llms_txt_update), AI crawler rules in robots.txt with an option to block training bots, business details for AI assistants (business_details_update), and the AI & LLMs tab, which also shows visitors who came from AI assistants.
+* Nightly update run at 3am site time: a backup first, then WordPress, plugins, themes and translations updated one at a time, each checked against a fingerprint of the key pages and rolled back on its own if it breaks one. Items that fail are held and retried on the next three nights. It's a dry run until live mode is on (`SITE_MCP_UPDATES_LIVE`). It can be turned off only with `SITE_MCP_AUTO_UPDATES`. The Updates tab and the updates_* tools show and control it.
+* Hub connection: the site registers with the maintainer's hub, which wakes it on a timer and receives run and audit summaries (never customer data), so the maintainer is emailed when something goes wrong. Settings → Site MCP shows the connection; `SITE_MCP_HUB_URL` points it elsewhere.
 
 = 1.8.0 =
 * Built-in media folders, replacing FileBird: a folder tree beside Media → Library (grid and list), drag files or folders to move them, a folder filter in every media picker, uploads into the chosen folder, a Folder field on each file, Folder and File size columns, and zip download of a folder. It reads and writes FileBird's own folders, so nothing is migrated and FileBird can be switched back on.

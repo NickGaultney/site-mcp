@@ -3,7 +3,7 @@
  * Plugin Name: Site MCP
  * Plugin URI: https://github.com/NickGaultney/site-mcp
  * Description: A remote MCP server that lets approved users connect their own Claude (Claude Code or a claude.ai connector) to edit this site's content, design and store, and build custom features. No shell or server access.
- * Version: 1.8.0
+ * Version: 1.9.0
  * Requires at least: 6.9
  * Requires PHP: 8.1
  * Author: Gauws
@@ -13,7 +13,7 @@
 
 defined('ABSPATH') || exit;
 
-define('SITE_MCP_VERSION', '1.8.0');
+define('SITE_MCP_VERSION', '1.9.0');
 define('SITE_MCP_DIR', __DIR__ . '/includes/');
 define('SITE_MCP_FILE', __FILE__);
 
